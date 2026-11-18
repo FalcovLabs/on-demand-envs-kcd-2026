@@ -1,0 +1,8 @@
+apiVersion: v2
+name: dev-nodepool
+description: >-
+  Karpenter EC2NodeClass and NodePool for the dev environments' nodes.
+  Deployed by Argo CD; the AWS resources it refers to come from
+  infra/eks/karpenter.tf.
+type: application
+version: 0.1.0

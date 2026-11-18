@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Deletes the AWS resources that Kubernetes created and OpenTofu doesn't know
+# about, so that `tofu destroy` can delete the VPC afterwards:
+#   - EBS volumes behind the dev environments' PVCs
+#   - load balancers created for Gateways and LoadBalancer Services
+#   - EC2 instances started by Karpenter, and the instance profiles it created
+#
+# Once Argo CD manages these objects, its Applications must be deleted
+# before this runs, or Argo CD recreates what this script deletes.
+#
+# make destroy runs it before `tofu destroy`. Reads KUBECONFIG, AWS_PROFILE
+# and AWS_REGION from the environment.
+#
+# Usage: teardown.sh <cluster-name>
+
+set -euo pipefail
+
+cluster=${1:?usage: teardown.sh <cluster-name>}
+: "${KUBECONFIG:?KUBECONFIG must be set}"
+
+# Waits until a command prints nothing, checking every 10 seconds. Stops the
+# script if the command fails, so a kubectl error is never read as "done".
+# Usage: wait_until_empty <description> <timeout-seconds> <command...>
+wait_until_empty() {
+  local description=$1 timeout=$2
+  shift 2
+  local waited=0 remaining
+  while true; do
+    remaining=$("$@")
+    [[ -z "$remaining" ]] && return 0
+    if (( waited >= timeout )); then
+      echo "Timed out waiting for $description. Still present:" >&2
+      echo "$remaining" >&2
+      exit 1
+    fi
+    sleep 10
+    waited=$((waited + 10))
+  done
+}
+
+# A missing cluster means there is nothing left to clean up in Kubernetes.
+# Any other error stops here, because skipping the cleanup would leave
+# resources that block `tofu destroy`.
+if ! status=$(aws eks describe-cluster --name "$cluster" --query cluster.status --output text 2>&1); then
+  if [[ "$status" == *ResourceNotFoundException* ]]; then
+    echo "Cluster $cluster not found, skipping Kubernetes cleanup."
+    exit 0
+  fi
+  echo "$status" >&2
+  exit 1
+fi
+
+aws eks update-kubeconfig --name "$cluster" --alias "$cluster" \
+  --kubeconfig "$KUBECONFIG" ${AWS_PROFILE:+--profile "$AWS_PROFILE"} >/dev/null
+
+# Dev environments first, while the operators that remove their finalizers
+# (CloudNativePG, KEDA) are still running. Deleting a namespace deletes its
+# PVCs, and the EBS CSI driver then deletes the volumes.
+echo "Deleting dev environments..."
+kubectl delete namespaces -l on-demand-dev-envs/environment --wait --timeout=10m
+
+echo "Deleting Gateways and LoadBalancer Services..."
+if kubectl get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1; then
+  kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait --timeout=10m
+fi
+
+load_balancer_services() {
+  kubectl get services --all-namespaces \
+    -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+}
+
+for service in $(load_balancer_services); do
+  kubectl delete service --namespace "${service%%/*}" "${service#*/}" --wait --timeout=10m
+done
+
+# Cilium deletes a Gateway's Service in the background, so wait for it too.
+# The Service only disappears once its load balancer is deleted.
+wait_until_empty "load balancers" 600 load_balancer_services
+
+echo "Waiting for EBS volumes to be deleted..."
+wait_until_empty "persistent volumes" 600 kubectl get persistentvolumes -o name
+
+echo "Deleting Karpenter NodePools and their nodes..."
+if kubectl get crd nodepools.karpenter.sh >/dev/null 2>&1; then
+  kubectl delete nodepools.karpenter.sh --all --wait --timeout=10m
+  # Deleting a NodePool only starts draining its nodes. A NodeClaim is
+  # removed once Karpenter has terminated its EC2 instance.
+  wait_until_empty "Karpenter nodes" 600 kubectl get nodeclaims.karpenter.sh -o name
+fi
+
+# Karpenter creates an instance profile for each EC2NodeClass and deletes it
+# with the EC2NodeClass, but only while the controller runs. A leftover
+# instance profile stops tofu destroy from deleting the node role.
+if kubectl get crd ec2nodeclasses.karpenter.k8s.aws >/dev/null 2>&1; then
+  kubectl delete ec2nodeclasses.karpenter.k8s.aws --all --wait --timeout=10m
+fi
+
+echo "Kubernetes cleanup done."

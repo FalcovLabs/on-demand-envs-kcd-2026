@@ -1,0 +1,8 @@
+# Personal settings for this repo. Copy this file to local.mk (gitignored)
+# and adjust it. The Makefile reads local.mk on every run.
+
+# AWS CLI profile used by make, tofu and kubectl.
+AWS_PROFILE=my-profile
+
+# Region for the cluster and the state bucket. Defaults to eu-central-1.
+# AWS_REGION=eu-central-1

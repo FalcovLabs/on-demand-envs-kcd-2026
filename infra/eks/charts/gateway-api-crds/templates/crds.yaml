@@ -1,0 +1,2 @@
+{{- /* Rendered as is: the file is a Gateway API release artifact. */ -}}
+{{ .Values.manifests }}

@@ -1,0 +1,18 @@
+# OpenTofu state and working directory. State contains account IDs and ARNs.
+# .terraform.lock.hcl is not listed here: it pins provider versions and is committed.
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform/
+crash.log
+crash.*.log
+
+# Real variable values. Commit *.tfvars.example files instead.
+*.tfvars
+*.tfvars.json
+
+# Kubeconfigs written by make. They hold cluster endpoints and credentials.
+.kube/
+
+# Personal settings such as the AWS profile. See local.mk.example.
+local.mk

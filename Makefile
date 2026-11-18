@@ -1,0 +1,117 @@
+# Every workflow in this repo is a target here. Targets that are not built
+# yet stop with an error, so a missing step is never skipped silently.
+#
+# Written for GNU Make 3.81, the version macOS ships.
+
+include versions.env
+
+# Personal settings such as AWS_PROFILE. See local.mk.example.
+-include local.mk
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+AWS_REGION ?= eu-central-1
+export AWS_REGION
+
+# Make 3.81 exports an unset variable as an empty string, which the AWS CLI
+# reads as a profile named "". Export the profile only when it is set.
+ifdef AWS_PROFILE
+export AWS_PROFILE
+endif
+
+# Timing profile for the scalers, the bridge and the Karpenter NodePool:
+# demo (about 60s) or realistic (600s). See profiles/.
+PROFILE ?= demo
+ifeq ($(wildcard profiles/$(PROFILE).env),)
+$(error Unknown PROFILE "$(PROFILE)". Available: $(basename $(notdir $(wildcard profiles/*.env))))
+endif
+include profiles/$(PROFILE).env
+
+# Each cluster gets its own kubeconfig inside the repo (gitignored), so a
+# command meant for kind can't reach EKS, and ~/.kube/config is never changed.
+# Override on the command line: make env CLUSTER=kind NAME=alice
+CLUSTER ?= eks
+KUBECONFIG := $(CURDIR)/.kube/$(CLUSTER)
+export KUBECONFIG
+
+CLUSTER_NAME ?= on-demand-dev-envs
+
+# Override to use another OpenTofu binary: make plan TOFU=/path/to/tofu
+TOFU ?= tofu
+EKS_TOFU := $(TOFU) -chdir=infra/eks
+
+# Pass APPLY_ARGS=-auto-approve to skip OpenTofu's confirmation prompt.
+APPLY_ARGS ?=
+
+# infra/eks reads its settings from these variables, so versions and timings
+# stay defined in versions.env and profiles/ only.
+export TF_VAR_region := $(AWS_REGION)
+export TF_VAR_cluster_name := $(CLUSTER_NAME)
+export TF_VAR_kubernetes_version := $(KUBERNETES_VERSION)
+export TF_VAR_eks_ami_release_version := $(EKS_AMI_RELEASE_VERSION)
+export TF_VAR_pod_identity_agent_addon_version := $(POD_IDENTITY_AGENT_ADDON_VERSION)
+export TF_VAR_coredns_addon_version := $(COREDNS_ADDON_VERSION)
+export TF_VAR_ebs_csi_addon_version := $(EBS_CSI_ADDON_VERSION)
+export TF_VAR_cilium_version := $(CILIUM_VERSION)
+export TF_VAR_gateway_api_version := $(GATEWAY_API_VERSION)
+
+not_implemented = @echo "make $@: not implemented yet" >&2; exit 1
+
+.PHONY: help state plan up kubeconfig platform env demo-reset destroy local-up lint eks-init
+
+help: ## List targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+# Run once per AWS account and region. make destroy never deletes this
+# bucket, because destroy needs the state stored in it.
+state: ## Create the S3 bucket for OpenTofu state (once per account and region)
+	infra/eks/state-bucket.sh create
+
+# -reconfigure, because the backend settings change with CLUSTER_NAME, and
+# each cluster's state lives under its own key.
+eks-init:
+	@bucket=$$(infra/eks/state-bucket.sh name) && \
+	$(EKS_TOFU) init -input=false -reconfigure \
+	  -backend-config="bucket=$$bucket" \
+	  -backend-config="region=$(AWS_REGION)" \
+	  -backend-config="key=eks/$(CLUSTER_NAME).tfstate"
+
+plan: eks-init ## Show what make up would change in AWS, without changing anything
+	$(EKS_TOFU) plan
+
+up: eks-init ## Create or update the EKS cluster: VPC, Cilium, system nodes, Karpenter's AWS resources
+	$(EKS_TOFU) apply $(APPLY_ARGS)
+	@$(MAKE) --no-print-directory kubeconfig
+
+kubeconfig: ## Write the EKS cluster's kubeconfig to .kube/eks
+	aws eks update-kubeconfig --name $(CLUSTER_NAME) --alias $(CLUSTER_NAME) \
+	  --kubeconfig $(KUBECONFIG) $(if $(AWS_PROFILE),--profile $(AWS_PROFILE))
+	@echo "To use it in your shell: export KUBECONFIG=$(KUBECONFIG)"
+
+platform: ## Install KEDA, the HTTP add-on, the CNPG operator and the Gateway
+	$(not_implemented)
+
+env: ## Deploy one dev environment: make env NAME=<env> [PROFILE=demo|realistic]
+	@test -n "$(NAME)" || { echo "usage: make env NAME=<env>" >&2; exit 1; }
+	$(not_implemented)
+
+demo-reset: ## Scale every dev environment back to zero, ready for stage
+	$(not_implemented)
+
+# Kubernetes created load balancers, volumes and Karpenter instances that
+# aren't in the OpenTofu state. teardown.sh deletes them first; otherwise
+# they keep billing and block the VPC deletion.
+destroy: eks-init ## Delete dev environments and Karpenter nodes, then the cluster
+	infra/eks/teardown.sh $(CLUSTER_NAME)
+	$(EKS_TOFU) destroy $(APPLY_ARGS)
+
+local-up: ## Create a kind cluster with Cilium and the platform, no AWS
+	$(not_implemented)
+
+lint: ## Check formatting and validate the OpenTofu code, Helm charts and scripts
+	$(TOFU) fmt -check -recursive infra
+	$(EKS_TOFU) init -backend=false -input=false >/dev/null
+	$(EKS_TOFU) validate
+	helm lint --quiet infra/eks/charts/* infra/eks/karpenter/*
+	@for script in infra/eks/*.sh; do bash -n "$$script" || exit 1; done

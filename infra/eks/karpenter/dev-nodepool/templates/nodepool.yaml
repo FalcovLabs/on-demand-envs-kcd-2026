@@ -1,0 +1,50 @@
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: dev
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: dev
+
+      # Cilium removes this taint once its agent is ready on the node.
+      # Without it, pods can start before pod networking works, and cold
+      # starts fail intermittently.
+      startupTaints:
+        - key: node.cilium.io/agent-not-ready
+          value: "true"
+          effect: NoExecute
+
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["arm64"]
+        # On-demand only: a Spot interruption during the talk would look like
+        # a bug in the demo.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        # Small general-purpose instances. The smallest sizes are left out to
+        # keep room for Cilium's agent next to a dev environment.
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "t"]
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: In
+          values: ["2", "4"]
+        - key: karpenter.k8s.aws/instance-size
+          operator: NotIn
+          values: ["nano", "micro", "small"]
+
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    # From the timing profile: how long a node stays empty or underused
+    # before Karpenter removes or replaces it.
+    consolidateAfter: {{ .Values.consolidateAfter | quote }}
+
+  # Upper bound on what this pool can start, to cap the cost of a bug.
+  limits:
+    cpu: "16"

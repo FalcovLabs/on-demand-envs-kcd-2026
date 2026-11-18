@@ -1,0 +1,2 @@
+# Contents of the release's standard-install.yaml. Set by cilium.tf.
+manifests: ""
