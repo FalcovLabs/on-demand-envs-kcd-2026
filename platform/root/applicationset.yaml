@@ -15,6 +15,12 @@ metadata:
 spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    # Never delete an Application
+    applicationsSync: create-update
+    # Applications get no finalizer that deletes what they deployed, so
+    # deleting one, by hand or by accident, leaves its workloads running.
+    preserveResourcesOnDeletion: true
   generators:
     - matrix:
         generators:
