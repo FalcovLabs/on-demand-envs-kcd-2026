@@ -1,0 +1,8 @@
+# Values for the Karpenter chart.
+
+settings:
+  # CLUSTER_NAME in the Makefile, which OpenTofu reads. make lint checks that
+  # both match.
+  clusterName: on-demand-dev-envs
+  # Created with this fixed name by infra/eks/karpenter.tf.
+  interruptionQueue: on-demand-dev-envs-karpenter

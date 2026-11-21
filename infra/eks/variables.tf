@@ -16,16 +16,6 @@ variable "kubernetes_version" {
   type        = string
 }
 
-variable "cilium_version" {
-  description = "Cilium Helm chart version."
-  type        = string
-}
-
-variable "gateway_api_version" {
-  description = "Gateway API release whose standard CRDs are installed before Cilium."
-  type        = string
-}
-
 variable "pod_identity_agent_addon_version" {
   description = "Version of the eks-pod-identity-agent add-on, without the leading v."
   type        = string

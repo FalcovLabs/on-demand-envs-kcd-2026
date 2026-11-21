@@ -15,6 +15,10 @@ terraform {
       source  = "hashicorp/http"
       version = "3.6.3"
     }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "3.5.0"
+    }
   }
 
   # The bucket, region and key are passed by the Makefile through

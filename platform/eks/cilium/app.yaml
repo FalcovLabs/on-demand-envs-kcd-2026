@@ -1,0 +1,12 @@
+# Cilium: the cluster's network (CNI), kube-proxy replacement and Gateway API
+# implementation. Nodes stay NotReady until it runs, so OpenTofu installs it
+# once per cluster with this chart and version (infra/eks/cilium.tf); Argo CD
+# manages it afterwards. Bump the Gateway API CRDs in platform/gateway-api
+# first when a new Cilium version needs them.
+chart: cilium
+chartRepo: https://helm.cilium.io
+chartVersion: 1.20.5
+namespace: kube-system
+# OpenTofu's Helm provider installs Cilium first. Without this, Argo CD can't
+# remove the fields that provider set, and the first sync fails.
+migrateFieldsFrom: terraform-provider-helm

@@ -1,0 +1,7 @@
+# The Gateway API CRDs, which Cilium implements. No chart named: this folder
+# is a Kustomize file pointing at the upstream release. The CRDs are
+# cluster-scoped; the namespace is only where Argo CD records the sync.
+namespace: kube-system
+# OpenTofu's Helm provider installs the CRDs first. Without this, Argo CD
+# can't remove the fields that provider set when a new release drops them.
+migrateFieldsFrom: terraform-provider-helm

@@ -6,3 +6,8 @@ AWS_PROFILE=my-profile
 
 # Region for the cluster and the state bucket. Defaults to eu-central-1.
 # AWS_REGION=eu-central-1
+
+# Repository and branch Argo CD deploys from. Default: origin and the
+# current branch.
+# GIT_REPO_URL=https://github.com/<you>/on-demand-dev-envs.git
+# GIT_REVISION=main

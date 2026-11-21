@@ -1,0 +1,5 @@
+# Plain manifests. Kustomize only selects which files Argo CD applies, so
+# app.yaml next to them isn't applied.
+resources:
+  - ec2nodeclass.yaml
+  - nodepool.yaml

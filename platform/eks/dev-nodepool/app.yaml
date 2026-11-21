@@ -1,0 +1,4 @@
+# The EC2NodeClass and NodePool for dev environments. No chart named: this
+# folder holds plain manifests, listed in kustomization.yaml. Both are
+# cluster-scoped; the namespace is only where Argo CD records the sync.
+namespace: kube-system

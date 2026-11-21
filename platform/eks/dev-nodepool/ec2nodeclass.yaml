@@ -1,0 +1,24 @@
+# How Karpenter starts dev nodes: IAM role, AMI, subnets and security group.
+# on-demand-dev-envs is CLUSTER_NAME in the Makefile, and the AMI alias is
+# EKS_AMI_RELEASE_VERSION in versions.env, which OpenTofu reads. Argo CD
+# can't read either, so they are written out here, and make lint checks that
+# they still match.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: dev
+spec:
+  # Created by infra/eks/karpenter.tf as <cluster>-karpenter-node.
+  role: on-demand-dev-envs-karpenter-node
+  amiSelectorTerms:
+    # The same AMI release as the system nodes. Karpenter names
+    # 1.36.5-20261112 al2023@v20261112.
+    - alias: al2023@v20261112
+  # infra/eks tags the private subnets and the node security group with
+  # karpenter.sh/discovery=<cluster>.
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: on-demand-dev-envs
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: on-demand-dev-envs

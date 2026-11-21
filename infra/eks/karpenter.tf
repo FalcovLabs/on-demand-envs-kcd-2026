@@ -1,5 +1,6 @@
 # The AWS side of Karpenter. The controller and the dev NodePool run in the
-# cluster and are deployed by Argo CD, not by OpenTofu (see karpenter/).
+# cluster and are deployed by Argo CD, not by OpenTofu (see
+# platform/eks/karpenter and platform/eks/dev-nodepool).
 #
 # Creates the controller and node IAM roles, the node role's access entry,
 # the SQS queue and EventBridge rules for EC2 interruption events, and the

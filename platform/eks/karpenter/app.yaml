@@ -1,0 +1,10 @@
+# Karpenter's controller. Like everything in platform/eks/, only on EKS.
+chart: karpenter
+# Karpenter's chart is in an OCI registry. Argo CD expects the registry path
+# without oci://.
+chartRepo: public.ecr.aws/karpenter
+# Karpenter 1.13 and later supports Kubernetes 1.36.
+chartVersion: 1.15.2
+# Expected by the Pod Identity association in infra/eks/karpenter.tf, along
+# with the service account name "karpenter", which comes from the folder name.
+namespace: kube-system

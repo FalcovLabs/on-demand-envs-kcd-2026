@@ -1,0 +1,87 @@
+# Values for the Cilium chart. OpenTofu installs Cilium once with them, then
+# the cilium Application reads them from Git. Nothing here may depend on one
+# cluster: the API server's address comes from a ConfigMap that OpenTofu
+# writes.
+
+# Pods get VPC addresses from ENIs managed by Cilium's operator.
+eni:
+  enabled: true
+  # Assigns /28 prefixes instead of single addresses, so small nodes don't
+  # run out of pod addresses.
+  awsEnablePrefixDelegation: true
+
+# EKS runs without kube-proxy here. Cilium handles Services itself, so it
+# can't use the kubernetes Service to reach the API server. The address
+# differs per cluster: each Cilium pod reads it when it starts from the
+# ConfigMap that infra/eks/cilium.tf writes.
+kubeProxyReplacement: true
+k8sServiceHostRef:
+  name: kubernetes-api-endpoint
+  key: host
+k8sServicePort: 443
+
+gatewayAPI:
+  enabled: true
+  gatewayClass:
+    # Without this, the chart only creates the GatewayClass if it sees the
+    # Gateway API CRDs while rendering, so the result would depend on who
+    # renders it and when.
+    create: "true"
+
+hubble:
+  tls:
+    auto:
+      # The default, "helm", generates new certificates each time the chart
+      # is rendered, and Argo CD renders it on every refresh. A Job creates
+      # them in the cluster instead, and renews them on a schedule.
+      method: cronJob
+
+# The certificate Job runs on the system nodes like every platform pod. On a
+# Karpenter node it would start a node of its own.
+certgen:
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist
+
+# One node at a time instead of the chart's 2. A new agent must be Ready
+# before the next node restarts, so a broken change stops at the first node.
+updateStrategy:
+  rollingUpdate:
+    maxUnavailable: 1
+envoy:
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+
+operator:
+  # The chart's defaults, plus the system node group's taint.
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+    - key: node.cloudprovider.kubernetes.io/uninitialized
+      operator: Exists
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist
+    # The chart's default: one operator replica per node.
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              io.cilium/app: operator

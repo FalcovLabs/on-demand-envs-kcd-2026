@@ -20,13 +20,11 @@ ifdef AWS_PROFILE
 export AWS_PROFILE
 endif
 
-# Timing profile for the scalers, the bridge and the Karpenter NodePool:
-# demo (about 60s) or realistic (600s). See profiles/.
-PROFILE ?= demo
-ifeq ($(wildcard profiles/$(PROFILE).env),)
-$(error Unknown PROFILE "$(PROFILE)". Available: $(basename $(notdir $(wildcard profiles/*.env))))
-endif
-include profiles/$(PROFILE).env
+# Repository and revision Argo CD deploys from. The defaults are this
+# clone's origin and current branch, so a fork works without changes. An SSH
+# remote is turned into HTTPS, which needs no key for a public repository.
+GIT_REPO_URL ?= $(shell git remote get-url origin | sed -E 's|^git@([^:]+):|https://\1/|')
+GIT_REVISION ?= $(shell git rev-parse --abbrev-ref HEAD)
 
 # Each cluster gets its own kubeconfig inside the repo (gitignored), so a
 # command meant for kind can't reach EKS, and ~/.kube/config is never changed.
@@ -44,8 +42,8 @@ EKS_TOFU := $(TOFU) -chdir=infra/eks
 # Pass APPLY_ARGS=-auto-approve to skip OpenTofu's confirmation prompt.
 APPLY_ARGS ?=
 
-# infra/eks reads its settings from these variables, so versions and timings
-# stay defined in versions.env and profiles/ only.
+# infra/eks reads its settings from these variables, so versions stay
+# defined in versions.env only.
 export TF_VAR_region := $(AWS_REGION)
 export TF_VAR_cluster_name := $(CLUSTER_NAME)
 export TF_VAR_kubernetes_version := $(KUBERNETES_VERSION)
@@ -53,12 +51,21 @@ export TF_VAR_eks_ami_release_version := $(EKS_AMI_RELEASE_VERSION)
 export TF_VAR_pod_identity_agent_addon_version := $(POD_IDENTITY_AGENT_ADDON_VERSION)
 export TF_VAR_coredns_addon_version := $(COREDNS_ADDON_VERSION)
 export TF_VAR_ebs_csi_addon_version := $(EBS_CSI_ADDON_VERSION)
-export TF_VAR_cilium_version := $(CILIUM_VERSION)
-export TF_VAR_gateway_api_version := $(GATEWAY_API_VERSION)
+
+# EKS_AMI_RELEASE_VERSION looks like 1.36.5-20261112. Karpenter names the
+# same AMI release al2023@v20261112.
+KARPENTER_AMI_ALIAS := al2023@v$(word 2,$(subst -, ,$(EKS_AMI_RELEASE_VERSION)))
+
+# Argo CD reads values from Git, not from make. The few values in platform/
+# that must match settings here are written out there, and make lint checks
+# them. A key may appear several times (also as a list item); every
+# occurrence must match. Usage: $(call check_value,<file>,<key>,<expected>)
+check_value = v=$$(sed -n 's|^[ -]*$(2): *||p' $(1) | sort -u); \
+  [ "$$v" = "$(3)" ] || { echo "$(1): $(2) is '$$v', expected '$(3)'" >&2; exit 1; }
 
 not_implemented = @echo "make $@: not implemented yet" >&2; exit 1
 
-.PHONY: help state plan up kubeconfig platform env demo-reset destroy local-up lint eks-init
+.PHONY: help state plan up kubeconfig platform argocd-ui env demo-reset destroy local-up lint eks-init
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -89,10 +96,22 @@ kubeconfig: ## Write the EKS cluster's kubeconfig to .kube/eks
 	  --kubeconfig $(KUBECONFIG) $(if $(AWS_PROFILE),--profile $(AWS_PROFILE))
 	@echo "To use it in your shell: export KUBECONFIG=$(KUBECONFIG)"
 
-platform: ## Install KEDA, the HTTP add-on, the CNPG operator and the Gateway
-	$(not_implemented)
+# Nothing can deploy Argo CD before it runs, so bootstrap.sh installs it
+# once, with the ApplicationSet in platform/root. From then on Argo CD
+# manages everything, itself included, from GIT_REPO_URL at GIT_REVISION:
+# changes must be pushed first. Run it again to deploy another revision, for
+# example main after a merge.
+platform: ## Install Argo CD, which then manages itself and the platform from Git
+	GIT_REPO_URL=$(GIT_REPO_URL) GIT_REVISION=$(GIT_REVISION) \
+	  EKS=$(if $(filter eks,$(CLUSTER)),true,false) \
+	  platform/argocd/bootstrap.sh
+	@echo "Argo CD deploys from $(GIT_REPO_URL) at $(GIT_REVISION). See it with: make argocd-ui"
 
-env: ## Deploy one dev environment: make env NAME=<env> [PROFILE=demo|realistic]
+argocd-ui: ## Open the Argo CD UI on https://localhost:8080 and print the admin password
+	@echo "User: admin  Password: $$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
+	kubectl -n argocd port-forward service/argocd-server 8080:443
+
+env: ## Deploy one dev environment: make env NAME=<env>
 	@test -n "$(NAME)" || { echo "usage: make env NAME=<env>" >&2; exit 1; }
 	$(not_implemented)
 
@@ -109,9 +128,16 @@ destroy: eks-init ## Delete dev environments and Karpenter nodes, then the clust
 local-up: ## Create a kind cluster with Cilium and the platform, no AWS
 	$(not_implemented)
 
-lint: ## Check formatting and validate the OpenTofu code, Helm charts and scripts
+lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize folders, scripts and copied values
 	$(TOFU) fmt -check -recursive infra
 	$(EKS_TOFU) init -backend=false -input=false >/dev/null
 	$(EKS_TOFU) validate
-	helm lint --quiet infra/eks/charts/* infra/eks/karpenter/*
-	@for script in infra/eks/*.sh; do bash -n "$$script" || exit 1; done
+	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml))
+	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml)); do \
+	  kubectl kustomize "$$dir" >/dev/null || { echo "kubectl kustomize $$dir failed" >&2; exit 1; }; done
+	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh); do bash -n "$$script" || exit 1; done
+	@$(call check_value,platform/eks/karpenter/values.yaml,clusterName,$(CLUSTER_NAME))
+	@$(call check_value,platform/eks/karpenter/values.yaml,interruptionQueue,$(CLUSTER_NAME)-karpenter)
+	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,role,$(CLUSTER_NAME)-karpenter-node)
+	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,karpenter.sh/discovery,$(CLUSTER_NAME))
+	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,alias,$(KARPENTER_AMI_ALIAS))

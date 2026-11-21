@@ -1,3 +1,5 @@
+# Which nodes Karpenter may start for dev environments, and when it removes
+# them.
 apiVersion: karpenter.sh/v1
 kind: NodePool
 metadata:
@@ -41,9 +43,10 @@ spec:
 
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
-    # From the timing profile: how long a node stays empty or underused
-    # before Karpenter removes or replaces it.
-    consolidateAfter: {{ .Values.consolidateAfter | quote }}
+    # How long a node stays empty or underused before Karpenter removes it.
+    # Set for the talk, so the audience sees it within a few minutes. Real
+    # use: 5m, so a node isn't replaced every time an environment stops.
+    consolidateAfter: 60s
 
   # Upper bound on what this pool can start, to cap the cost of a bug.
   limits:

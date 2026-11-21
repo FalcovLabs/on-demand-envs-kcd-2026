@@ -21,7 +21,11 @@ module "system_nodes" {
   # Graviton (arm64) costs less than x86 for the same size.
   ami_type            = "AL2023_ARM_64_STANDARD"
   ami_release_version = var.eks_ami_release_version
-  instance_types      = ["t4g.medium"]
+  # The module's default (true) ignores ami_release_version and follows the
+  # newest AMI, so every make up after an AWS release would replace the
+  # system nodes.
+  use_latest_ami_release_version = false
+  instance_types                 = ["t4g.medium"]
 
   min_size     = 2
   max_size     = 2

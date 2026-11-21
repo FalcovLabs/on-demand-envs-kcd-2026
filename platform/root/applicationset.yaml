@@ -1,0 +1,98 @@
+# Creates one Argo CD Application per folder: every platform/*/app.yaml on
+# every cluster, and every platform/eks/*/app.yaml on EKS only. Each
+# Application is named after its folder. This file is deployed by the
+# Application for platform/root, so the ApplicationSet manages itself.
+#
+# Every Application gets its values from its own folder only. What differs
+# between clusters (repository, revision, EKS or not) isn't in Git:
+# make platform writes it on Argo CD's cluster Secret, and the clusters
+# generators read it from there.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+          - git:
+              repoURL: '{{ .metadata.annotations.repoURL }}'
+              revision: '{{ .metadata.annotations.revision }}'
+              files:
+                - path: platform/*/app.yaml
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  eks: "true"
+          - git:
+              repoURL: '{{ .metadata.annotations.repoURL }}'
+              revision: '{{ .metadata.annotations.revision }}'
+              files:
+                - path: platform/eks/*/app.yaml
+  template:
+    metadata:
+      name: '{{ .path.basename }}'
+    spec:
+      project: default
+      destination:
+        server: '{{ .server }}'
+        namespace: '{{ .namespace }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          # Some charts ship CRDs too large for client-side apply, which
+          # stores a copy of each object in an annotation.
+          - ServerSideApply=true
+          # Some Applications use CRDs from another one that may sync later,
+          # such as dev-nodepool with Karpenter's. Retry until they exist.
+          - SkipDryRunOnMissingResource=true
+          - CreateNamespace=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m
+  # An app.yaml either names a public chart (chart, chartRepo, chartVersion),
+  # whose values are in values.yaml next to it, or names none, and the
+  # folder is one of our own charts, with its own values.yaml.
+  #
+  # migrateFieldsFrom names the field manager that installed the resources
+  # before Argo CD existed. Argo CD takes over that manager's fields before
+  # applying, so a setting removed from Git is removed from the cluster too.
+  templatePatch: |
+    {{- if hasKey . "migrateFieldsFrom" }}
+    metadata:
+      annotations:
+        argocd.argoproj.io/client-side-apply-migration-manager: {{ .migrateFieldsFrom | quote }}
+    {{- end }}
+    spec:
+      sources:
+      {{- if hasKey . "chart" }}
+        - repoURL: {{ .chartRepo | quote }}
+          chart: {{ .chart | quote }}
+          targetRevision: {{ .chartVersion | quote }}
+          helm:
+            releaseName: {{ .path.basename | quote }}
+            valueFiles:
+              - $values/{{ .path.path }}/values.yaml
+        - repoURL: {{ .metadata.annotations.repoURL | quote }}
+          targetRevision: {{ .metadata.annotations.revision | quote }}
+          ref: values
+      {{- else }}
+        - repoURL: {{ .metadata.annotations.repoURL | quote }}
+          targetRevision: {{ .metadata.annotations.revision | quote }}
+          path: {{ .path.path | quote }}
+      {{- end }}

@@ -1,0 +1,3 @@
+# Turned into an Application by applicationset.yaml in this folder, so the
+# ApplicationSet manages itself. No chart named: this folder is our own chart.
+namespace: argocd

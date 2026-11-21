@@ -1,0 +1,13 @@
+# The standard Gateway API CRDs from the upstream release. Cilium needs them
+# before it starts, so OpenTofu installs them once per cluster from this same
+# URL (infra/eks/cilium.tf); Argo CD manages them afterwards.
+#
+# Cilium 1.20 supports Gateway API 1.6.3, not 1.7. Bump both together, this
+# one first: Cilium's operator only uses the CRDs it finds when it starts.
+resources:
+  - https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+
+# Deleting a CRD deletes every object of its kind, such as every Gateway and
+# HTTPRoute. Argo CD must never do that, even if this folder is removed.
+commonAnnotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false

@@ -1,8 +1,9 @@
 apiVersion: v2
 name: gateway-api-crds
 description: >-
-  Installs the Gateway API standard CRDs that cilium.tf downloads for
-  GATEWAY_API_VERSION. A chart lets OpenTofu install them through the Helm
-  provider, which can plan before the cluster exists.
+  Installs the Gateway API standard CRDs that cilium.tf downloads from the
+  release in platform/gateway-api/kustomization.yaml, once per cluster. A
+  chart lets OpenTofu install them through the Helm provider, which can plan
+  before the cluster exists.
 type: application
 version: 0.1.0

@@ -1,0 +1,8 @@
+# Argo CD itself. Turned into an Application by
+# platform/root/applicationset.yaml, with the chart's values from values.yaml
+# in this folder. make platform reads this file for the first install, so
+# keep plain "key: value" lines.
+chart: argo-cd
+chartRepo: https://argoproj.github.io/argo-helm
+chartVersion: 10.11.7
+namespace: argocd

@@ -1,0 +1,36 @@
+# Values for the Argo CD chart named in app.yaml. make platform installs it
+# once with them; then the argocd Application reads them from Git.
+
+global:
+  image:
+    # Chart 10.11.7 ships Argo CD 3.5.7. 3.5.8 fixes CVE-2026-77299 in a
+    # dependency; remove this once a chart ships it. 3.5 rather than 3.6,
+    # which is two weeks old.
+    tag: v3.5.8
+  # Like every component that must stay up: tolerate the system nodes'
+  # taint and stay off Karpenter nodes, so those can become empty and be
+  # removed. Neither setting changes anything on kind.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      type: hard
+      matchExpressions:
+        - key: karpenter.sh/nodepool
+          operator: DoesNotExist
+
+configs:
+  params:
+    # By default, * in an ApplicationSet's Git file path also matches "/",
+    # so platform/*/app.yaml would match platform/eks/*/app.yaml too, and
+    # EKS-only folders would be deployed on kind. With the new globbing, *
+    # matches one folder level, as in a shell.
+    applicationsetcontroller.enable.new.git.file.globbing: true
+
+# Not needed: the UI is reached with kubectl port-forward and the admin
+# account (make argocd-ui). Turning them off saves memory on the system nodes.
+dex:
+  enabled: false
+notifications:
+  enabled: false

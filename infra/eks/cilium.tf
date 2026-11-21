@@ -1,11 +1,23 @@
 # Cilium is the cluster's CNI, replaces kube-proxy and implements the Gateway
 # API. It is installed before any node exists: nodes stay NotReady until
 # Cilium runs on them.
+#
+# OpenTofu installs Cilium and the Gateway API CRDs once per cluster, from
+# the same files that Argo CD reads (platform/eks/cilium and
+# platform/gateway-api). Argo CD manages them afterwards, and ignore_changes
+# keeps OpenTofu from changing them again. Their Helm releases therefore stay
+# at the first install: never run helm upgrade, rollback or uninstall on them.
+
+locals {
+  platform    = "${path.module}/../../platform"
+  cilium_app  = yamldecode(file("${local.platform}/eks/cilium/app.yaml"))
+  gateway_api = yamldecode(file("${local.platform}/gateway-api/kustomization.yaml"))
+}
 
 # The Gateway API CRDs must exist before Cilium starts. Cilium's operator only
 # enables its Gateway API support if it finds them.
 data "http" "gateway_api_crds" {
-  url = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v${var.gateway_api_version}/standard-install.yaml"
+  url = local.gateway_api.resources[0]
 }
 
 resource "helm_release" "gateway_api_crds" {
@@ -16,6 +28,29 @@ resource "helm_release" "gateway_api_crds" {
   values = [yamlencode({
     manifests = data.http.gateway_api_crds.response_body
   })]
+
+  lifecycle {
+    ignore_changes = all
+  }
+
+  # Waits for the access entry that lets OpenTofu use the cluster, not only
+  # for the cluster itself.
+  depends_on = [module.eks]
+}
+
+# Cilium reads the API server's address from this ConfigMap (k8sServiceHostRef
+# in its values). The address differs per cluster, so it isn't in Git, and
+# OpenTofu keeps managing it.
+resource "kubernetes_config_map_v1" "api_endpoint" {
+  metadata {
+    # platform/eks/cilium/values.yaml refers to this name.
+    name      = "kubernetes-api-endpoint"
+    namespace = "kube-system"
+  }
+
+  data = {
+    host = trimprefix(module.eks.cluster_endpoint, "https://")
+  }
 
   # Waits for the access entry that lets OpenTofu use the cluster, not only
   # for the cluster itself.
@@ -66,57 +101,29 @@ resource "aws_eks_pod_identity_association" "cilium_operator" {
 
 resource "helm_release" "cilium" {
   name       = "cilium"
-  repository = "https://helm.cilium.io"
-  chart      = "cilium"
-  version    = var.cilium_version
+  repository = local.cilium_app.chartRepo
+  chart      = local.cilium_app.chart
+  version    = local.cilium_app.chartVersion
   namespace  = "kube-system"
 
   # The system nodes are created after this release, so its pods can't be
   # ready yet. Waiting for them here would never finish.
   wait = false
 
-  values = [yamlencode({
-    # Pods get VPC addresses from ENIs managed by Cilium's operator.
-    eni = {
-      enabled = true
-      # Assigns /28 prefixes instead of single addresses, so small nodes
-      # don't run out of pod addresses.
-      awsEnablePrefixDelegation = true
-    }
+  values = [file("${local.platform}/eks/cilium/values.yaml")]
 
-    # EKS runs without kube-proxy here. Cilium handles Services itself, so it
-    # can't use the kubernetes Service to reach the API server.
-    kubeProxyReplacement = true
-    k8sServiceHost       = trimprefix(module.eks.cluster_endpoint, "https://")
-    k8sServicePort       = 443
-
-    gatewayAPI = {
-      enabled = true
-    }
-
-    operator = {
-      # The chart's defaults, plus the system node group's taint.
-      tolerations = [
-        { key = "node-role.kubernetes.io/control-plane", operator = "Exists" },
-        { key = "node.kubernetes.io/not-ready", operator = "Exists" },
-        { key = "node.cloudprovider.kubernetes.io/uninitialized", operator = "Exists" },
-        { key = "CriticalAddonsOnly", operator = "Exists" },
-      ]
-      affinity = {
-        nodeAffinity = local.not_on_karpenter_nodes
-        # The chart's default: one operator replica per node.
-        podAntiAffinity = {
-          requiredDuringSchedulingIgnoredDuringExecution = [{
-            topologyKey   = "kubernetes.io/hostname"
-            labelSelector = { matchLabels = { "io.cilium/app" = "operator" } }
-          }]
-        }
-      }
-    }
-  })]
+  lifecycle {
+    ignore_changes = all
+  }
 
   # The association must exist when the operator pod is created, because
   # EKS injects the credentials settings at that moment.
+  #
+  # Not the api_endpoint ConfigMap, on purpose: the system nodes depend on
+  # this release, and OpenTofu would then read every data source of the node
+  # group during apply whenever the ConfigMap changes, which replaces the
+  # node role's policy attachments. Cilium doesn't need the order anyway: its
+  # pods wait until the ConfigMap exists.
   depends_on = [
     helm_release.gateway_api_crds,
     aws_eks_pod_identity_association.cilium_operator,

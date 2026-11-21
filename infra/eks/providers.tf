@@ -11,19 +11,30 @@ provider "aws" {
   }
 }
 
-# Everything installed in the cluster goes through Helm, because the Helm
-# provider can plan before the cluster exists. The kubectl and kubernetes
-# providers can't, so a fresh make up would fail at the plan step.
+# What OpenTofu installs in the cluster must plan before the cluster exists,
+# or a fresh make up fails at the plan step. Helm releases and the kubernetes
+# provider's typed resources (kubernetes_config_map_v1) can. The kubectl
+# provider and kubernetes_manifest can't: they need the API server during the
+# plan. Both providers get the cluster's address and a token from the AWS
+# CLI, so they use the same AWS_PROFILE as everything else.
 provider "helm" {
   kubernetes = {
     host                   = module.eks.cluster_endpoint
     cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
-    # The token comes from the AWS CLI, so it uses the same AWS_PROFILE as
-    # everything else.
     exec = {
       api_version = "client.authentication.k8s.io/v1beta1"
       command     = "aws"
       args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.region]
     }
+  }
+}
+
+provider "kubernetes" {
+  host                   = module.eks.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.region]
   }
 }

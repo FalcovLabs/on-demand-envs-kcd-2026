@@ -5,9 +5,6 @@
 #   - load balancers created for Gateways and LoadBalancer Services
 #   - EC2 instances started by Karpenter, and the instance profiles it created
 #
-# Once Argo CD manages these objects, its Applications must be deleted
-# before this runs, or Argo CD recreates what this script deletes.
-#
 # make destroy runs it before `tofu destroy`. Reads KUBECONFIG, AWS_PROFILE
 # and AWS_REGION from the environment.
 #
@@ -52,6 +49,16 @@ fi
 
 aws eks update-kubeconfig --name "$cluster" --alias "$cluster" \
   --kubeconfig "$KUBECONFIG" ${AWS_PROFILE:+--profile "$AWS_PROFILE"} >/dev/null
+
+# Argo CD would recreate what this script deletes. Scaling its application
+# controller to zero stops all syncing without deleting anything; Karpenter
+# keeps running and can still drain and remove its nodes.
+if kubectl -n argocd get statefulset argocd-application-controller >/dev/null 2>&1; then
+  echo "Stopping Argo CD..."
+  kubectl -n argocd scale statefulset argocd-application-controller --replicas=0
+  wait_until_empty "Argo CD's controller to stop" 120 \
+    kubectl -n argocd get pods -l app.kubernetes.io/name=argocd-application-controller -o name
+fi
 
 # Dev environments first, while the operators that remove their finalizers
 # (CloudNativePG, KEDA) are still running. Deleting a namespace deletes its
