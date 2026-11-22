@@ -1,0 +1,22 @@
+# Values for the KEDA chart named in app.yaml.
+
+# Like every component that must stay up: tolerate the system nodes' taint
+# and stay off Karpenter nodes, so those can become empty and be removed.
+# The chart applies both to the operator, the metrics API server and the
+# admission webhook. Neither setting changes anything on kind.
+#
+# KEDA's docs suggest useHostNetwork for the metrics API server and the
+# webhook on EKS with some CNIs, because the API server must reach those
+# pods. It isn't needed here: with Cilium in ENI mode, pods have VPC
+# addresses, and the node security group already accepts the API server on
+# their ports (6443 and 9443).
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: karpenter.sh/nodepool
+              operator: DoesNotExist

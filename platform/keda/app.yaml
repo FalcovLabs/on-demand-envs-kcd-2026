@@ -1,0 +1,9 @@
+# KEDA: scales the dev environments' Deployments, down to zero and back.
+# The HTTP add-on in platform/keda-add-ons-http tells it when requests
+# arrive.
+chart: keda
+chartRepo: https://kedacore.github.io/charts
+# KEDA 2.21 is the first release tested on Kubernetes 1.36.
+chartVersion: 2.21.1
+# The HTTP add-on goes in the same namespace, as its docs require.
+namespace: keda

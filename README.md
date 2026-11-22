@@ -19,6 +19,8 @@ platform/             everything Argo CD deploys, one folder per component
   root/               the ApplicationSet that turns each folder into an Argo CD Application
   argocd/             Argo CD itself, and bootstrap.sh, its first install
   gateway-api/        Gateway API CRDs (the resource types Cilium's Gateway uses)
+  keda/               scales dev environments down to zero and back up
+  keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
@@ -94,7 +96,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter) | `app.yaml` of their folder |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on) | `app.yaml` of their folder |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
 

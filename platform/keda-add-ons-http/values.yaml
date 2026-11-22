@@ -1,0 +1,70 @@
+# Values for the KEDA HTTP add-on chart named in app.yaml.
+#
+# Like every component that must stay up, each one tolerates the system
+# nodes' taint and stays off Karpenter nodes, so those can become empty and
+# be removed. The chart has no global setting for this, so each component
+# repeats it. Neither setting changes anything on kind.
+
+# Manages the add-on's resources, such as InterceptorRoutes. One replica,
+# the chart's default.
+operator:
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist
+
+# Passes the interceptor's request counts to KEDA. One replica is enough:
+# while it restarts, KEDA gets no request counts, so environments don't
+# start or stop until it is back, usually within seconds.
+scaler:
+  replicas: 1
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist
+
+interceptor:
+  # Every request to a dev environment goes through the interceptor, so its
+  # replicas run on different nodes, and a node restart doesn't stop
+  # traffic. A fixed number: a few dev environments never need more.
+  replicas:
+    min: 2
+    max: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: http-add-on
+          app.kubernetes.io/component: interceptor
+
+  # How long the interceptor holds a request while an environment starts
+  # from zero. A cold start that needs a new node takes 60-90s. The default
+  # since 0.14 is to wait forever; with a limit, a failed cold start returns
+  # a 504 from the interceptor. Timeouts in front of the interceptor, such as
+  # the HTTPRoute's, must be longer.
+  readinessTimeout: 120s
+
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist

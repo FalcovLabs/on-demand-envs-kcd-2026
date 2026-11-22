@@ -1,0 +1,15 @@
+# The KEDA HTTP add-on. Its interceptor receives every request to a dev
+# environment, holds it while the environment starts from zero, and reports
+# the number of requests to KEDA (platform/keda), which scales the
+# environment.
+#
+# The add-on is beta: read the release notes before bumping. Version 0.14
+# changed the timeout defaults and deprecated HTTPScaledObject. Dev
+# environments use its replacement: an InterceptorRoute for the routing, and
+# a ScaledObject per Deployment for the scaling.
+chart: keda-add-ons-http
+chartRepo: https://kedacore.github.io/charts
+chartVersion: 0.16.0
+# The namespace KEDA runs in, as the add-on's docs require. Dev
+# environments' HTTPRoutes point at the interceptor's Service here.
+namespace: keda
