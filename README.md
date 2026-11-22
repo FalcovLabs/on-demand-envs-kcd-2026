@@ -23,6 +23,7 @@ platform/             everything Argo CD deploys, one folder per component
   keda/               scales dev environments down to zero and back up
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
+  gateway/            the Gateway every environment is reached through, and its certificate
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments

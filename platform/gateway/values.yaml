@@ -1,0 +1,11 @@
+# Values for the Gateway chart in this folder.
+
+# Set by the ApplicationSet on clusters with a domain (domainParameter in
+# app.yaml). Empty on kind and on EKS without a domain.
+domain: ""
+
+# The Let's Encrypt issuer of the wildcard certificate, from
+# platform/dns/cloudflare. letsencrypt-staging has much higher limits for a
+# cluster rebuilt often, but browsers refuse its certificates, and on a .dev
+# domain they offer no way past the warning.
+issuer: letsencrypt-production

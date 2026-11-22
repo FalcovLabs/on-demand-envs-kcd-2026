@@ -1,0 +1,10 @@
+# The Gateway every dev environment is reached through. Cilium implements
+# it and creates a LoadBalancer Service for it. Each environment attaches an
+# HTTPRoute to it.
+#
+# No chart named: this folder is our own chart. On a cluster with a domain,
+# the ApplicationSet sets its value "domain", and the Gateway serves HTTPS
+# for *.<domain> with a Let's Encrypt certificate. Without a domain, as on
+# kind, it serves plain HTTP.
+namespace: gateway
+domainParameter: domain

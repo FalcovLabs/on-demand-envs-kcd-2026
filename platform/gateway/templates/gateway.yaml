@@ -1,0 +1,43 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: dev-envs
+spec:
+  gatewayClassName: cilium
+  # Cilium copies these annotations onto the LoadBalancer Service it creates.
+  infrastructure:
+    annotations:
+      # A Network Load Balancer instead of EKS's default Classic Load
+      # Balancer, whose 60s idle timeout would close a request that the
+      # interceptor holds while an environment starts. Ignored on kind.
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+      {{- if .Values.domain }}
+      # ExternalDNS points this name at the load balancer.
+      external-dns.alpha.kubernetes.io/hostname: "*.{{ .Values.domain }}"
+      {{- end }}
+  listeners:
+    {{- if .Values.domain }}
+    # HTTPS only. Browsers never use plain HTTP for a domain on their HSTS
+    # preload list, which includes every .dev domain.
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.{{ .Values.domain }}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: wildcard-tls
+    {{- else }}
+    - name: http
+      protocol: HTTP
+      port: 80
+    {{- end }}
+      # Only dev environments attach routes here. make env labels their
+      # namespaces, and teardown.sh finds them by the same label.
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: on-demand-dev-envs/environment
+                operator: Exists

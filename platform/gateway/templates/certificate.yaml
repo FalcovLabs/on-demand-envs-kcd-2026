@@ -1,0 +1,15 @@
+{{- if .Values.domain }}
+# The wildcard certificate the HTTPS listener serves, so a new environment
+# needs no certificate of its own. cert-manager renews it before it expires.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard
+spec:
+  secretName: wildcard-tls
+  dnsNames:
+    - "*.{{ .Values.domain }}"
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.issuer }}
+{{- end }}
