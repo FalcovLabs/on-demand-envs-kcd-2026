@@ -1,1 +1,112 @@
-# On Demand Dev Environments
+# On-demand dev environments
+
+Demo for KCD Suisse Romande (CERN, 10 December 2026) talk: Kubernetes dev environments that cost no compute while nobody uses them. They start when a request arrives and stop when traffic stops, instead of following a fixed schedule.
+
+How it works:
+
+1. A request reaches the Gateway. The KEDA HTTP add-on holds it instead of returning an error.
+2. The app's frontend and backend start (from 0 to 1 pod), and its Postgres database wakes up.
+3. If no node has room, Karpenter starts one.
+4. When traffic stops, the pods, the database and the node go back to zero.
+
+## Layout
+
+```
+infra/eks/            OpenTofu: everything on the AWS side (network, cluster, nodes, IAM)
+  charts/             small chart OpenTofu uses to install the Gateway API CRDs
+  teardown.sh         cleanup that make destroy runs before deleting the cluster
+platform/             everything Argo CD deploys, one folder per component
+  root/               the ApplicationSet that turns each folder into an Argo CD Application
+  argocd/             Argo CD itself, and bootstrap.sh, its first install
+  gateway-api/        Gateway API CRDs (the resource types Cilium's Gateway uses)
+  eks/                components that only run on EKS
+    cilium/           pod network and Gateway
+    karpenter/        starts and removes nodes for dev environments
+    dev-nodepool/     which nodes Karpenter may start, and when it removes them
+Makefile              every command; run make help
+versions.env          versions of the CLI tools and of what only OpenTofu installs
+local.mk.example      your personal settings; copy it to local.mk
+```
+
+## Who installs what
+
+| Tool | Installs | Why |
+| --- | --- | --- |
+| OpenTofu (`make up`) | AWS resources and EKS add-ons. Cilium and the Gateway API CRDs, once. | Nodes can't start without Cilium, so it must exist before Argo CD. |
+| `make platform` | Argo CD, once. | Nothing can deploy Argo CD before it runs. |
+| Argo CD | Everything in `platform/`, itself included, from Git. | |
+
+After their first install, Argo CD also manages Cilium and the Gateway API CRDs. Change them in Git, like everything else.
+
+## How Argo CD finds components
+
+- Every folder under `platform/` that has an `app.yaml` becomes one Argo CD Application, named after the folder. Folders under `platform/eks/` are only deployed on EKS.
+- `app.yaml` says what to deploy. Either a public Helm chart, with its values in `values.yaml` next to it:
+  ```yaml
+  chart: karpenter
+  chartRepo: public.ecr.aws/karpenter
+  chartVersion: 1.15.2
+  namespace: kube-system
+  ```
+  Or no chart: the folder itself is deployed, as a Helm chart or with a `kustomization.yaml`.
+- A component takes values only from its own folder.
+- Argo CD reads Git, not your disk: a change reaches the cluster only after you push.
+- The repository and branch to deploy are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`).
+
+## Getting started
+
+You need OpenTofu (version in `versions.env`), the AWS CLI, kubectl, Helm, and an AWS account where you can create a VPC, an EKS cluster and IAM roles. The cluster costs money from `make up` until `make destroy`.
+
+1. `cp local.mk.example local.mk`, then set `AWS_PROFILE` in it.
+2. `make state`: creates the S3 bucket for OpenTofu's state. Once per AWS account and region.
+3. `make plan` to see what will be created, then `make up`.
+4. `make kubeconfig`, then `export KUBECONFIG=$PWD/.kube/eks`.
+5. `make platform`: installs Argo CD, which then deploys the rest.
+6. While the repository is private, give Argo CD read access with a GitHub fine-grained token (this repository only, Contents: read-only):
+   ```
+   read -rs TOKEN
+   kubectl -n argocd create secret generic repository \
+     --from-literal=type=git \
+     --from-literal=url=https://github.com/FalcovLabs/on-demand-dev-envs.git \
+     --from-literal=username=git --from-literal=password="$TOKEN"
+   kubectl -n argocd label secret repository argocd.argoproj.io/secret-type=repository
+   unset TOKEN
+   ```
+7. `make argocd-ui`, then open https://localhost:8080. It prints the admin password.
+
+## Everyday work
+
+- Run `make lint` before you push.
+- After a push, Argo CD applies the change within about 3 minutes.
+- To try a branch on the cluster: push it, then run `make platform` while it's checked out. After the merge: `git switch main`, `git pull`, `make platform`.
+
+**Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
+
+**Remove a component** (not tested yet):
+
+1. Delete its folder and push. The Application stays, but it isn't updated anymore.
+2. In the Argo CD UI, delete the Application with a cascading propagation policy (Foreground or Background). Argo CD then deletes everything it deployed.
+
+Keep this order: if the folder still exists, the ApplicationSet creates the Application again and everything comes back.
+
+## Where versions live
+
+| What | Where |
+| --- | --- |
+| OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter) | `app.yaml` of their folder |
+| Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
+| OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
+
+Argo CD can't read `versions.env`, so the cluster name and the AMI version are written again in `platform/eks/`. `make lint` checks that they still match.
+
+## Be careful
+
+- **Cilium is the network of the whole cluster.** Argo CD applies Cilium changes by itself, one node at a time, so review them closely.
+- **Don't touch the `cilium` and `gateway-api-crds` Helm releases.** They describe the first install, not what runs now. Never run `helm upgrade`, `rollback` or `uninstall` on them, and don't delete them.
+- **Keep the two `syncPolicy` settings at the top of `platform/root/applicationset.yaml`.** They stop the ApplicationSet from deleting Applications and their workloads.
+- **If Argo CD itself breaks,** it can't repair itself from Git. The top of `platform/argocd/bootstrap.sh` explains how to reinstall it.
+
+## Tear down
+
+`make destroy` deletes the dev environments, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. The S3 state bucket stays. It hasn't been tested end to end yet.
