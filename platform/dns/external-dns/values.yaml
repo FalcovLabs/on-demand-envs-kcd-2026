@@ -1,8 +1,14 @@
-# Values for the ExternalDNS chart named in app.yaml. domainFilters comes
-# from the ApplicationSet (domainParameter in app.yaml).
+# Values for the ExternalDNS chart named in app.yaml.
 
 provider:
   name: cloudflare
+
+# No domain filter. The Cloudflare provider compares the filter with zone
+# names only, so a filter for a subdomain of the zone, such as the dev
+# environments' domain, excludes the zone itself, and ExternalDNS then
+# creates nothing and logs nothing. What keeps it to its own records: its
+# only source is the Gateway's Service, it changes only records it owns
+# (policy and txtOwnerId below), and the token only reaches one zone.
 
 # The token that platform/dns/cloudflare copies into this namespace.
 # ExternalDNS reads it when it starts, so a new token needs a restart.

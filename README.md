@@ -60,7 +60,7 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
   namespace: kube-system
   ```
   Or no chart: the folder itself is deployed, as a Helm chart or with a `kustomization.yaml`.
-- A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domainFilters[0]`, and gets the domain there when the cluster has one.
+- A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domain` in `platform/gateway`, and gets the domain there when the cluster has one.
 - Argo CD reads Git, not your disk: a change reaches the cluster only after you push.
 - The repository, branch and domain are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`). Run it again after changing one of them.
 

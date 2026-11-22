@@ -9,5 +9,3 @@ chartRepo: https://kubernetes-sigs.github.io/external-dns/
 # what the Gateway's Service has until its load balancer exists.
 chartVersion: 1.24.0
 namespace: external-dns
-# Keeps ExternalDNS out of the rest of the Cloudflare zone.
-domainParameter: domainFilters[0]
