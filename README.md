@@ -32,6 +32,7 @@ platform/             everything Argo CD deploys, one folder per component
   dns/                components that need a domain, on EKS only
     cert-manager/     gets the wildcard certificate from Let's Encrypt
     cloudflare/       the Cloudflare API token and the Let's Encrypt issuers
+    external-dns/     points *.<domain> at the Gateway's load balancer
 .github/workflows/    the pull request check that comments with what Argo CD would deploy
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
@@ -124,7 +125,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets, cert-manager) | `app.yaml` of their folder |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets, cert-manager, ExternalDNS) | `app.yaml` of their folder |
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |

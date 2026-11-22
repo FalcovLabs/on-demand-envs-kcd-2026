@@ -1,0 +1,55 @@
+# Values for the ExternalDNS chart named in app.yaml. domainFilters comes
+# from the ApplicationSet (domainParameter in app.yaml).
+
+provider:
+  name: cloudflare
+
+# The token that platform/dns/cloudflare copies into this namespace.
+# ExternalDNS reads it when it starts, so a new token needs a restart.
+env:
+  - name: CF_API_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: cloudflare-api-token
+        key: api-token
+
+# Services only, and of those only the ones with the
+# external-dns.kubernetes.io/hostname annotation: the Gateway's load
+# balancer. HTTPRoutes aren't a source, so environments add no records; the
+# wildcard covers all of them.
+sources:
+  - service
+
+# Deletes the records it created once their Service is gone, for example on
+# make destroy. It only changes records it owns, which it marks with a TXT
+# record naming this cluster.
+policy: sync
+registry: txt
+# CLUSTER_NAME in the Makefile. make lint checks that both match.
+txtOwnerId: on-demand-dev-envs
+
+# Updates the record as soon as the Service changes, instead of at the next
+# interval.
+triggerLoopOnEvent: true
+
+extraArgs:
+  # A TXT record's name can't contain "*", so the ownership record of
+  # *.<domain> uses this word instead.
+  - --txt-wildcard-replacement=wildcard
+  # DNS only, not through Cloudflare's proxy: the proxy ends a request after
+  # 100 seconds, and the interceptor holds one for up to 120 seconds while an
+  # environment starts.
+  - --no-cloudflare-proxied
+
+# Like every component that must stay up: tolerate the system nodes' taint
+# and stay off Karpenter nodes, so those can become empty and be removed.
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: karpenter.sh/nodepool
+              operator: DoesNotExist

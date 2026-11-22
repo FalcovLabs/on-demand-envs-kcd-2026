@@ -1,0 +1,13 @@
+# ExternalDNS: keeps one record, *.<domain>, pointing at the Gateway's load
+# balancer in Cloudflare. It reads the name from an annotation that
+# platform/gateway puts on the load balancer's Service, so the record
+# follows the load balancer when a new cluster gets a new one, and every dev
+# environment's name resolves without a record of its own.
+chart: external-dns
+chartRepo: https://kubernetes-sigs.github.io/external-dns/
+# 0.24.0 skips an endpoint without a target instead of failing, which is
+# what the Gateway's Service has until its load balancer exists.
+chartVersion: 1.24.0
+namespace: external-dns
+# Keeps ExternalDNS out of the rest of the Cloudflare zone.
+domainParameter: domainFilters[0]
