@@ -31,6 +31,24 @@ module "system_nodes" {
   max_size     = 2
   desired_size = 2
 
+  # The AMI derives the pod limit from how many addresses the instance's
+  # ENIs hold, one per pod, as the AWS VPC CNI needs. Cilium assigns a /28
+  # prefix per ENI slot instead, so addresses don't limit pods here; memory
+  # does. Don't raise it much: the scheduler places pods by their memory
+  # requests, which are below what platform pods use, and the kubelet
+  # reserves memory for every pod the limit allows.
+  cloudinit_pre_nodeadm = [{
+    content_type = "application/node.eks.aws"
+    content      = <<-EOT
+      apiVersion: node.eks.aws/v1alpha1
+      kind: NodeConfig
+      spec:
+        kubelet:
+          config:
+            maxPods: 30
+    EOT
+  }]
+
   # Cilium's operator manages ENIs with its own role, so nodes don't need
   # the VPC CNI policy.
   iam_role_attach_cni_policy = false
