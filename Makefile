@@ -139,8 +139,8 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	$(TOFU) fmt -check -recursive infra
 	$(EKS_TOFU) init -backend=false -input=false >/dev/null
 	$(EKS_TOFU) validate
-	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml))
-	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml)); do \
+	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml))
+	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)); do \
 	  kubectl kustomize "$$dir" >/dev/null || { echo "kubectl kustomize $$dir failed" >&2; exit 1; }; done
 	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh); do bash -n "$$script" || exit 1; done
 	@$(call check_value,platform/eks/karpenter/values.yaml,clusterName,$(CLUSTER_NAME))

@@ -1,0 +1,49 @@
+# Values for the cert-manager chart named in app.yaml.
+
+crds:
+  enabled: true
+
+# The startup API check is a Helm hook Job that waits for the webhook after
+# an install. Argo CD already waits until the Deployments are healthy, and
+# the Job would need scheduling settings of its own.
+startupapicheck:
+  enabled: false
+
+# Like every component that must stay up: tolerate the system nodes' taint
+# and stay off Karpenter nodes, so those can become empty and be removed.
+# The chart has no global setting for this, so the controller, the webhook
+# and the CA injector each repeat it.
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: karpenter.sh/nodepool
+              operator: DoesNotExist
+
+webhook:
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist
+
+cainjector:
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.sh/nodepool
+                operator: DoesNotExist

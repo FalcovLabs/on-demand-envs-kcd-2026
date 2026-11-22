@@ -1,0 +1,15 @@
+# cert-manager: gets the wildcard certificate for the dev environments'
+# domain from Let's Encrypt, and renews it. It proves the domain is ours
+# with DNS-01 challenges: TXT records it writes through Cloudflare's API.
+# The issuers and the token are in platform/dns/cloudflare.
+#
+# The chart marks its CRDs helm.sh/resource-policy: keep (crds.keep), which
+# Argo CD treats as Delete=false. Deleting this Application leaves the CRDs,
+# because deleting them would delete every Certificate.
+chart: cert-manager
+chartRepo: https://charts.jetstack.io
+# cert-manager 1.21 supports Kubernetes 1.33 to 1.36.
+chartVersion: v1.21.3
+# The namespace cert-manager's docs use. ClusterIssuers read their Secrets,
+# such as the Cloudflare token, from this namespace.
+namespace: cert-manager

@@ -1,0 +1,8 @@
+# Everything that ties the platform to Cloudflare as DNS provider: the API
+# token, copied from SSM Parameter Store, and the Let's Encrypt issuers that
+# prove the domain through Cloudflare's API. With another provider, this
+# folder and ExternalDNS's provider setting are what change.
+#
+# No chart named: this folder is a Kustomize file. Its resources are
+# cluster-scoped; the namespace is only where Argo CD records the sync.
+namespace: cert-manager

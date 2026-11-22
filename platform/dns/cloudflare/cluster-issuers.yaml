@@ -1,0 +1,44 @@
+# Let's Encrypt issuers. Both prove the domain with a DNS-01 challenge, a
+# TXT record written through Cloudflare's API with the token from
+# api-token.yaml. DNS-01 is the only challenge that can get a wildcard
+# certificate. ClusterIssuers read the token from cert-manager's namespace.
+#
+# No email: Let's Encrypt no longer sends expiry warnings, and an address
+# here would be personal data in Git.
+#
+# Let's Encrypt limits how many certificates it issues per week for the
+# same names, and every new cluster requests one. Rebuilding a cluster
+# several times in a week can hit that limit. letsencrypt-staging has much
+# higher limits, but browsers don't trust its certificates.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-production
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # cert-manager creates the ACME account and keeps its key here.
+    privateKeySecretRef:
+      name: letsencrypt-production-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-staging-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token

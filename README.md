@@ -28,6 +28,9 @@ platform/             everything Argo CD deploys, one folder per component
     karpenter/        starts and removes nodes for dev environments
     dev-nodepool/     which nodes Karpenter may start, and when it removes them
     external-secrets/ copies secrets from SSM Parameter Store into the cluster
+  dns/                components that need a domain, on EKS only
+    cert-manager/     gets the wildcard certificate from Let's Encrypt
+    cloudflare/       the Cloudflare API token and the Let's Encrypt issuers
 .github/workflows/    the pull request check that comments with what Argo CD would deploy
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
@@ -80,6 +83,20 @@ You need OpenTofu (version in `versions.env`), the AWS CLI, kubectl, Helm, and a
    ```
 7. `make argocd-ui`, then open https://localhost:8080. It prints the admin password.
 
+### A domain for the environments (optional)
+
+With a domain, every environment gets its own name, such as `alice.dev.example.com`, with a Let's Encrypt certificate. The domain must be in a zone at Cloudflare; it can be a subdomain of the zone.
+
+1. In Cloudflare, create an API token with two permissions, Zone:Read and DNS:Edit, for that zone only.
+2. Store it in SSM Parameter Store under the cluster's name (`on-demand-dev-envs` unless you changed `CLUSTER_NAME`). External Secrets copies it into the cluster from there, so it is never in Git or in OpenTofu's state:
+   ```
+   read -rs TOKEN
+   aws ssm put-parameter --region eu-central-1 --type SecureString \
+     --name /on-demand-dev-envs/cloudflare-api-token --value "$TOKEN"
+   unset TOKEN
+   ```
+3. Set `DOMAIN` in `local.mk`, then run `make platform` again. Argo CD then deploys `platform/dns/`.
+
 ## Everyday work
 
 - Run `make lint` before you push.
@@ -106,7 +123,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets) | `app.yaml` of their folder |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets, cert-manager) | `app.yaml` of their folder |
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |

@@ -1,0 +1,34 @@
+# The Cloudflare API token, copied from the SSM parameter
+# /<cluster name>/cloudflare-api-token into a Secret cloudflare-api-token in
+# each namespace that uses it: cert-manager writes the DNS-01 challenge
+# records with it, ExternalDNS the wildcard record. A namespace created
+# later, such as external-dns, gets the Secret once it exists.
+#
+# The token needs Zone:Read and DNS:Edit on the zone, and nothing else.
+apiVersion: external-secrets.io/v1
+kind: ClusterExternalSecret
+metadata:
+  name: cloudflare-api-token
+spec:
+  externalSecretName: cloudflare-api-token
+  namespaceSelectors:
+    - matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - cert-manager
+            - external-dns
+  externalSecretSpec:
+    # How often the parameter is read again, so a new token reaches the
+    # Secrets without anyone running a command.
+    refreshInterval: 1h
+    secretStoreRef:
+      kind: ClusterSecretStore
+      name: aws-parameter-store
+    target:
+      name: cloudflare-api-token
+    data:
+      - secretKey: api-token
+        remoteRef:
+          # The store adds the /<cluster name>/ prefix.
+          key: cloudflare-api-token
