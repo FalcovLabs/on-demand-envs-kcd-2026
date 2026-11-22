@@ -26,6 +26,13 @@ endif
 GIT_REPO_URL ?= $(shell git remote get-url origin | sed -E 's|^git@([^:]+):|https://\1/|')
 GIT_REVISION ?= $(shell git rev-parse --abbrev-ref HEAD)
 
+# Domain of the dev environments on EKS, for example dev.example.com: an
+# environment named alice answers on alice.dev.example.com. Optional. Like
+# the repository and revision, make platform writes it in the cluster, not
+# in Git, so a fork deploys with its own domain without changing any file.
+# Without it, the components in platform/dns/ aren't deployed.
+DOMAIN ?=
+
 # Each cluster gets its own kubeconfig inside the repo (gitignored), so a
 # command meant for kind can't reach EKS, and ~/.kube/config is never changed.
 # Override on the command line: make env CLUSTER=kind NAME=alice
@@ -103,7 +110,7 @@ kubeconfig: ## Write the EKS cluster's kubeconfig to .kube/eks
 # example main after a merge.
 platform: ## Install Argo CD, which then manages itself and the platform from Git
 	GIT_REPO_URL=$(GIT_REPO_URL) GIT_REVISION=$(GIT_REVISION) \
-	  EKS=$(if $(filter eks,$(CLUSTER)),true,false) \
+	  EKS=$(if $(filter eks,$(CLUSTER)),true,false) DOMAIN=$(DOMAIN) \
 	  platform/argocd/bootstrap.sh
 	@echo "Argo CD deploys from $(GIT_REPO_URL) at $(GIT_REVISION). See it with: make argocd-ui"
 

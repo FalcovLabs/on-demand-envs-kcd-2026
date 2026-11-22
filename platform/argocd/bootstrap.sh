@@ -5,15 +5,16 @@
 # once. From then on Argo CD manages everything from Git.
 #
 # It also writes what differs between clusters (repository, revision, EKS
-# or not) on Argo CD's cluster Secret, where the ApplicationSet reads it.
-# Run it again to change it, for example to deploy main after a merge.
+# or not, domain) on Argo CD's cluster Secret, where the ApplicationSet
+# reads it. Run it again to change it, for example to deploy main after a
+# merge.
 #
 # If a broken change stops Argo CD, it can't fix itself from Git. Delete the
 # argocd Application (its resources stay) and run this again to reinstall
 # Argo CD from your checkout.
 #
-# make platform runs it. Reads KUBECONFIG, GIT_REPO_URL, GIT_REVISION and EKS
-# from the environment.
+# make platform runs it. Reads KUBECONFIG, GIT_REPO_URL, GIT_REVISION, EKS
+# and, optionally, DOMAIN from the environment.
 
 set -euo pipefail
 
@@ -24,6 +25,20 @@ if [[ "${EKS:-}" != true && "${EKS:-}" != false ]]; then
   echo "EKS must be true or false" >&2
   exit 1
 fi
+
+# The domain only applies on EKS: a kind cluster's Gateway has no public
+# address to publish. The dns label turns on the components in
+# platform/dns/, which need a domain.
+domain=${DOMAIN:-}
+if [[ -n "$domain" && ! "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+  echo "DOMAIN must be a lowercase domain name such as dev.example.com, not '$domain'" >&2
+  exit 1
+fi
+if [[ "$EKS" == false && -n "$domain" ]]; then
+  echo "DOMAIN is ignored on kind." >&2
+  domain=""
+fi
+dns=$([[ -n "$domain" ]] && echo true || echo false)
 
 dir=$(cd "$(dirname "$0")" && pwd)
 platform=$(dirname "$dir")
@@ -68,7 +83,7 @@ fi
 
 # The cluster Argo CD runs in. Argo CD uses its own service account for this
 # address, so the Secret holds no credentials, only where to deploy from.
-echo "Cluster settings: $GIT_REPO_URL at $GIT_REVISION, eks=$EKS"
+echo "Cluster settings: $GIT_REPO_URL at $GIT_REVISION, eks=$EKS, domain=${domain:-none}"
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Secret
@@ -78,9 +93,11 @@ metadata:
   labels:
     argocd.argoproj.io/secret-type: cluster
     eks: "$EKS"
+    dns: "$dns"
   annotations:
     repoURL: "$GIT_REPO_URL"
     revision: "$GIT_REVISION"
+    domain: "$domain"
 stringData:
   name: in-cluster
   server: https://kubernetes.default.svc

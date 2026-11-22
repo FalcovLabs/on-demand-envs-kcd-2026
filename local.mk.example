@@ -11,3 +11,7 @@ AWS_PROFILE=my-profile
 # current branch.
 # GIT_REPO_URL=https://github.com/<you>/on-demand-dev-envs.git
 # GIT_REVISION=main
+
+# Domain of the dev environments on EKS: an environment named alice answers
+# on alice.dev.example.com. Optional; run make platform after changing it.
+# DOMAIN=dev.example.com

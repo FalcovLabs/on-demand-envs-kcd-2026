@@ -5,9 +5,9 @@
 # merges into and on the merge commit, and posts the result as a comment.
 #
 # It renders every Application the ApplicationSet in this folder creates on
-# EKS, platform/eks/ included, with the commands Argo CD runs: helm template
-# for a chart, kustomize build for a Kustomize folder. Change it together
-# with applicationset.yaml.
+# EKS with a domain, platform/eks/ and platform/dns/ included, with the
+# commands Argo CD runs: helm template for a chart, kustomize build for a
+# Kustomize folder. Change it together with applicationset.yaml.
 #
 # It doesn't read the cluster. Argo CD also passes the API versions the
 # cluster serves to Helm, so a chart that checks for one may render a little
@@ -65,13 +65,18 @@ app_value() {
   sed -n "s/^$2: *//p" "$1"
 }
 
+# The domain the ApplicationSet passes to an app.yaml's domainParameter. A
+# fixed example, never your own DOMAIN: the result is posted on GitHub.
+domain=dev.example.com
+
 # render <checkout> <dir> writes <dir>/<Application>.yaml for every
 # Application the ApplicationSet creates from <checkout>.
 render() {
-  local checkout=$1 dest=$2 app dir name namespace chart chart_repo
-  local -a chart_ref
+  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param
+  local -a chart_ref domain_args
   mkdir -p "$dest"
-  for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml; do
+  for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
+    "$checkout"/platform/dns/*/app.yaml; do
     [[ -f $app ]] || continue
     dir=$(dirname "$app")
     name=$(basename "$dir")
@@ -81,6 +86,11 @@ render() {
       return 1
     fi
     echo "Rendering ${dir#"$checkout"/}" >&2
+    param=$(app_value "$app" domainParameter)
+    domain_args=()
+    if [[ -n $param ]]; then
+      domain_args=(--set "$param=$domain")
+    fi
     chart=$(app_value "$app" chart)
     if [[ -n $chart ]]; then
       chart_repo=$(app_value "$app" chartRepo)
@@ -93,12 +103,17 @@ render() {
       fi
       helm template "${chart_ref[@]}" --version "$(app_value "$app" chartVersion)" \
         --name-template "$name" --namespace "$namespace" --kube-version "$kube_version" \
-        --values "$dir/values.yaml" --include-crds >"$dest/$name.yaml"
+        --values "$dir/values.yaml" ${domain_args[@]+"${domain_args[@]}"} \
+        --include-crds >"$dest/$name.yaml"
     elif [[ -f $dir/Chart.yaml ]]; then
       helm template "$dir" \
         --name-template "$name" --namespace "$namespace" --kube-version "$kube_version" \
-        --include-crds >"$dest/$name.yaml"
+        ${domain_args[@]+"${domain_args[@]}"} --include-crds >"$dest/$name.yaml"
     elif [[ -f $dir/kustomization.yaml ]]; then
+      if [[ -n $param ]]; then
+        echo "${dir#"$checkout"/}: domainParameter only works for charts, not Kustomize folders" >&2
+        return 1
+      fi
       kustomize_build "$dir" >"$dest/$name.yaml"
     else
       # Argo CD would apply every YAML file in the folder, app.yaml included,
@@ -186,7 +201,7 @@ fi
       echo
     fi
   fi
-  echo "<sub>Rendered from Git as the ApplicationSet in \`platform/root\` would on EKS, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
+  echo "<sub>Rendered from Git as the ApplicationSet in \`platform/root\` would on EKS with the domain \`$domain\`, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
 } >"$out/comment.md"
 
 echo "Wrote $out/comment.md and $out/full.diff" >&2

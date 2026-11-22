@@ -46,7 +46,7 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
 
 ## How Argo CD finds components
 
-- Every folder under `platform/` that has an `app.yaml` becomes one Argo CD Application, named after the folder. Folders under `platform/eks/` are only deployed on EKS.
+- Every folder under `platform/` that has an `app.yaml` becomes one Argo CD Application, named after the folder. Folders under `platform/eks/` are only deployed on EKS, and folders under `platform/dns/` only on EKS with a domain (`DOMAIN` in `local.mk`).
 - `app.yaml` says what to deploy. Either a public Helm chart, with its values in `values.yaml` next to it:
   ```yaml
   chart: karpenter
@@ -55,9 +55,9 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
   namespace: kube-system
   ```
   Or no chart: the folder itself is deployed, as a Helm chart or with a `kustomization.yaml`.
-- A component takes values only from its own folder.
+- A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domainFilters[0]`, and gets the domain there when the cluster has one.
 - Argo CD reads Git, not your disk: a change reaches the cluster only after you push.
-- The repository and branch to deploy are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`).
+- The repository, branch and domain are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`). Run it again after changing one of them.
 
 ## Getting started
 
@@ -92,7 +92,7 @@ You need OpenTofu (version in `versions.env`), the AWS CLI, kubectl, Helm, and a
 - After a push, Argo CD applies the change within about 3 minutes.
 - To try a branch on the cluster: push it, then run `make platform` while it's checked out. After the merge: `git switch main`, `git pull`, `make platform`.
 
-**Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
+**Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS, `platform/dns/<name>/` if it needs a domain) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
 
 **Remove a component** (not tested yet):
 
