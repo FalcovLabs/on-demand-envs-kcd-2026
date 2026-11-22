@@ -1,0 +1,13 @@
+# CloudNativePG's operator. It creates each dev environment's Postgres from
+# the Cluster resource in envs/, and stops or restarts it when the bridge
+# sets or removes the cnpg.io/hibernation annotation.
+#
+# The chart marks its CRDs helm.sh/resource-policy: keep, which Argo CD
+# treats as Delete=false. Deleting this Application leaves the CRDs, because
+# deleting them would delete every database.
+chart: cloudnative-pg
+chartRepo: https://cloudnative-pg.github.io/charts
+# CloudNativePG 1.30 supports Kubernetes 1.34 to 1.36.
+chartVersion: 0.29.2
+# The namespace CloudNativePG's docs use.
+namespace: cnpg-system

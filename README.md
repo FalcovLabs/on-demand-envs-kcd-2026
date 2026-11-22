@@ -22,6 +22,7 @@ platform/             everything Argo CD deploys, one folder per component
   gateway-api/        Gateway API CRDs (the resource types Cilium's Gateway uses)
   keda/               scales dev environments down to zero and back up
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
+  cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
@@ -104,6 +105,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG) | `app.yaml` of their folder |
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on) | `app.yaml` of their folder |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
