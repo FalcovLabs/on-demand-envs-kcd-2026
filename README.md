@@ -141,4 +141,4 @@ Argo CD can't read `versions.env`, so the cluster name and the AMI version are w
 
 ## Tear down
 
-`make destroy` deletes the dev environments, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. The S3 state bucket stays. It hasn't been tested end to end yet.
+`make destroy` deletes the dev environments, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. With a domain, it also waits until ExternalDNS has deleted the `*.<domain>` record. The S3 state bucket and the Cloudflare token in SSM stay. It hasn't been tested end to end yet.

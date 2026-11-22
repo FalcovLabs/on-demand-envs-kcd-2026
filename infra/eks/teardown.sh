@@ -4,6 +4,8 @@
 #   - EBS volumes behind the dev environments' PVCs
 #   - load balancers created for Gateways and LoadBalancer Services
 #   - EC2 instances started by Karpenter, and the instance profiles it created
+# It also waits until ExternalDNS has deleted the DNS record that pointed at
+# the Gateway's load balancer.
 #
 # make destroy runs it before `tofu destroy`. Reads KUBECONFIG, AWS_PROFILE
 # and AWS_REGION from the environment.
@@ -67,6 +69,8 @@ echo "Deleting dev environments..."
 kubectl delete namespaces -l on-demand-dev-envs/environment --wait --timeout=10m
 
 echo "Deleting Gateways and LoadBalancer Services..."
+# ExternalDNS's log from this moment on says when it deletes the record.
+gateways_deleted_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if kubectl get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1; then
   kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait --timeout=10m
 fi
@@ -83,6 +87,28 @@ done
 # Cilium deletes a Gateway's Service in the background, so wait for it too.
 # The Service only disappears once its load balancer is deleted.
 wait_until_empty "load balancers" 600 load_balancer_services
+
+# ExternalDNS deletes *.<domain> once the Gateway's Service is gone, and only
+# while it runs, so wait for it here. A record left behind does no harm: it
+# points at a load balancer name that AWS doesn't reuse, and the next
+# cluster's ExternalDNS, with the same owner, takes it over. So this only
+# warns. The log is read into a variable first: grep -q in a pipe can stop
+# kubectl early, which pipefail would count as a failure.
+domain=$(kubectl -n argocd get secret in-cluster -o jsonpath='{.metadata.annotations.domain}' 2>/dev/null || true)
+if [[ -n "$domain" ]] && kubectl -n external-dns get deployment external-dns >/dev/null 2>&1; then
+  echo "Waiting for ExternalDNS to delete *.$domain..."
+  waited=0
+  while true; do
+    log=$(kubectl -n external-dns logs deployment/external-dns --since-time="$gateways_deleted_at" 2>/dev/null || true)
+    [[ "$log" == *"action=DELETE record=\"*.$domain\""* ]] && break
+    if (( waited >= 300 )); then
+      echo "ExternalDNS didn't delete *.$domain within 5 minutes. If you won't create the cluster again, delete it and cname-wildcard.$domain (TXT) in Cloudflare." >&2
+      break
+    fi
+    sleep 10
+    waited=$((waited + 10))
+  done
+fi
 
 echo "Waiting for EBS volumes to be deleted..."
 wait_until_empty "persistent volumes" 600 kubectl get persistentvolumes -o name
