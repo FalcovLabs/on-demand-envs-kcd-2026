@@ -45,9 +45,14 @@ module "eks" {
     }
   }
 
-  # Karpenter attaches the security group with this tag to its nodes.
   node_security_group_tags = {
+    # Karpenter attaches the security group with this tag to its nodes.
     "karpenter.sh/discovery" = var.cluster_name
+    # Removes the tag the module adds. EKS's load balancer controller, which
+    # creates the Gateway's load balancer, needs exactly one security group
+    # with this tag on each node, and the system nodes also have the
+    # cluster's primary security group, which EKS tags.
+    "kubernetes.io/cluster/${var.cluster_name}" = null
   }
 }
 
