@@ -1,0 +1,43 @@
+# Values for the External Secrets Operator chart named in app.yaml.
+
+# Only the controller runs. The webhook checks SecretStores and
+# ExternalSecrets when they are applied, and the cert controller only
+# manages the webhook's certificate. Without them, a mistake in one of these
+# resources shows in its status instead of being rejected, and the system
+# nodes keep room for other pods.
+webhook:
+  create: false
+certController:
+  create: false
+
+# Like every component that must stay up: tolerate the system nodes' taint
+# and stay off Karpenter nodes, so those can become empty and be removed.
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: karpenter.sh/nodepool
+              operator: DoesNotExist
+
+extraObjects:
+  # The store every ExternalSecret in the cluster reads from. It has no auth
+  # settings, so it uses the controller's own credentials: the IAM role in
+  # infra/eks/external-secrets.tf, which can only read parameters under
+  # /<cluster name>/. An ExternalSecret names a parameter without that
+  # prefix, for example cloudflare-api-token.
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata:
+      name: aws-parameter-store
+    spec:
+      provider:
+        aws:
+          service: ParameterStore
+          # AWS_REGION and CLUSTER_NAME in the Makefile. make lint checks
+          # that they match.
+          region: eu-central-1
+          prefix: /on-demand-dev-envs/

@@ -27,6 +27,7 @@ platform/             everything Argo CD deploys, one folder per component
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
     dev-nodepool/     which nodes Karpenter may start, and when it removes them
+    external-secrets/ copies secrets from SSM Parameter Store into the cluster
 .github/workflows/    the pull request check that comments with what Argo CD would deploy
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
@@ -105,9 +106,8 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG) | `app.yaml` of their folder |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets) | `app.yaml` of their folder |
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on) | `app.yaml` of their folder |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
 

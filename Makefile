@@ -141,3 +141,5 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,role,$(CLUSTER_NAME)-karpenter-node)
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,karpenter.sh/discovery,$(CLUSTER_NAME))
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,alias,$(KARPENTER_AMI_ALIAS))
+	@$(call check_value,platform/eks/external-secrets/values.yaml,region,$(AWS_REGION))
+	@$(call check_value,platform/eks/external-secrets/values.yaml,prefix,/$(CLUSTER_NAME)/)

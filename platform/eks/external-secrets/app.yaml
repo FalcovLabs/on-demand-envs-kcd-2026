@@ -1,0 +1,11 @@
+# External Secrets Operator: copies secrets from SSM Parameter Store into
+# Kubernetes Secrets, so no secret value is stored in Git or in OpenTofu's
+# state. Only on EKS: it reads Parameter Store with the IAM role in
+# infra/eks/external-secrets.tf.
+chart: external-secrets
+chartRepo: https://charts.external-secrets.io
+chartVersion: 2.15.0
+# Expected by the Pod Identity association in infra/eks/external-secrets.tf,
+# along with the service account name "external-secrets", which comes from
+# the folder name.
+namespace: external-secrets
