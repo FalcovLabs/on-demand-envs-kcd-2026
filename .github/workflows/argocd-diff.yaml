@@ -1,0 +1,106 @@
+# Comments on each pull request with what Argo CD would deploy once it is
+# merged, compared to the branch it merges into. platform/root/diff.sh
+# renders both commits from Git, as the ApplicationSet does. It needs no
+# cluster and no cloud account.
+name: Argo CD diff
+
+on:
+  pull_request:
+    # What Argo CD reads, and this workflow. The Helm and kustomize versions
+    # in versions.env change together with Argo CD's chart in platform/.
+    paths:
+      - platform/**
+      - .github/workflows/argocd-diff.yaml
+
+permissions:
+  contents: read
+
+# A new push to the pull request replaces the run for the previous one.
+concurrency:
+  group: argocd-diff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Unlike the default shell, fails a step when any command in a pipe fails.
+    shell: bash
+
+jobs:
+  diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # GitHub's merge commit for the pull request: the branch as it will be
+      # after the merge. Its first parent is the commit it merges into, so the
+      # diff shows only what the pull request changes, even when the base
+      # branch has moved on since the pull request was opened.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check out the commit the pull request merges into
+        run: git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+
+      # The versions Argo CD bundles, from versions.env, rather than the ones
+      # the runner image happens to ship.
+      - name: Install Helm and kustomize
+        run: |
+          source versions.env
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+
+          helm=helm-v$HELM_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "https://get.helm.sh/$helm"
+          curl -fsSLO "https://get.helm.sh/$helm.sha256sum"
+          sha256sum -c "$helm.sha256sum"
+          tar -xzf "$helm" -C "$bin" --strip-components=1 linux-amd64/helm
+
+          kustomize=kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz
+          release=https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv$KUSTOMIZE_VERSION
+          curl -fsSLO "$release/$kustomize"
+          curl -fsSL "$release/checksums.txt" | grep " $kustomize\$" | sha256sum -c -
+          tar -xzf "$kustomize" -C "$bin" kustomize
+
+          echo "$bin" >>"$GITHUB_PATH"
+
+      - name: Render both commits and compare them
+        env:
+          BASE_LABEL: ${{ github.base_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: platform/root/diff.sh "$RUNNER_TEMP/base" . "$RUNNER_TEMP/argocd-diff"
+
+      - name: Add the comment to the job summary
+        run: cat "$RUNNER_TEMP/argocd-diff/comment.md" >>"$GITHUB_STEP_SUMMARY"
+
+      # The rendered manifests and the whole diff, for diffs too long for a
+      # comment.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: argocd-diff
+          path: ${{ runner.temp }}/argocd-diff/
+          retention-days: 14
+
+      # A pull request from a fork gets a read-only token, which can't
+      # comment. Its diff is still in the job summary.
+      - name: Post the comment, or update the one posted earlier
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          comment=$RUNNER_TEMP/argocd-diff/comment.md
+          # One comment per pull request, updated on every push, found by
+          # the marker on its first line.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- argocd-diff -->"))) | .id' |
+            tail -n 1)
+          if [[ -n $id ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$comment" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$comment" >/dev/null
+          fi

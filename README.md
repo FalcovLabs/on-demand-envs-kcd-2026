@@ -16,7 +16,8 @@ infra/eks/            OpenTofu: everything on the AWS side (network, cluster, no
   charts/             small chart OpenTofu uses to install the Gateway API CRDs
   teardown.sh         cleanup that make destroy runs before deleting the cluster
 platform/             everything Argo CD deploys, one folder per component
-  root/               the ApplicationSet that turns each folder into an Argo CD Application
+  root/               the ApplicationSet that turns each folder into an Argo CD Application,
+                      and diff.sh, which shows what a change would deploy
   argocd/             Argo CD itself, and bootstrap.sh, its first install
   gateway-api/        Gateway API CRDs (the resource types Cilium's Gateway uses)
   keda/               scales dev environments down to zero and back up
@@ -25,6 +26,7 @@ platform/             everything Argo CD deploys, one folder per component
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
     dev-nodepool/     which nodes Karpenter may start, and when it removes them
+.github/workflows/    the pull request check that comments with what Argo CD would deploy
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
 local.mk.example      your personal settings; copy it to local.mk
@@ -79,6 +81,12 @@ You need OpenTofu (version in `versions.env`), the AWS CLI, kubectl, Helm, and a
 ## Everyday work
 
 - Run `make lint` before you push.
+- A pull request that changes `platform/` gets a comment that shows what Argo CD would deploy once it's merged: the manifests of every Application, as a diff against the branch it merges into. It's rendered from Git without a cluster, so changes made by hand in the cluster don't show. To see it before you push:
+  ```
+  git worktree add /tmp/main origin/main
+  platform/root/diff.sh /tmp/main . /tmp/argocd-diff
+  ```
+  The comment is then in `/tmp/argocd-diff/comment.md`, the whole diff in `full.diff`.
 - After a push, Argo CD applies the change within about 3 minutes.
 - To try a branch on the cluster: push it, then run `make platform` while it's checked out. After the merge: `git switch main`, `git pull`, `make platform`.
 
@@ -96,6 +104,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
+| Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on) | `app.yaml` of their folder |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
