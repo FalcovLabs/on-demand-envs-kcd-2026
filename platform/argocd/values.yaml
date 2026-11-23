@@ -27,9 +27,16 @@ configs:
     # EKS-only folders would be deployed on kind. With the new globbing, *
     # matches one folder level, as in a shell.
     applicationsetcontroller.enable.new.git.file.globbing: true
+    # Plain HTTP. On a cluster with a domain, TLS ends at the Gateway, which
+    # sends plain HTTP to argocd-server; without this setting, argocd-server
+    # would answer with a redirect to HTTPS, and the browser would loop.
+    # make argocd-ui uses plain HTTP too.
+    server.insecure: true
 
-# Not needed: the UI is reached with kubectl port-forward and the admin
-# account (make argocd-ui). Turning them off saves memory on the system nodes.
+# Dex logs users in with GitHub. values-domain.yaml turns it on, on a
+# cluster with a domain only: without one, the UI is reached with kubectl
+# port-forward and the admin account (make argocd-ui). Notifications aren't
+# used. Turning both off saves memory on the system nodes.
 dex:
   enabled: false
 notifications:

@@ -63,6 +63,10 @@ export TF_VAR_ebs_csi_addon_version := $(EBS_CSI_ADDON_VERSION)
 # same AMI release al2023@v20261112.
 KARPENTER_AMI_ALIAS := al2023@v$(word 2,$(subst -, ,$(EKS_AMI_RELEASE_VERSION)))
 
+# On a cluster with a domain, Argo CD's UI answers on
+# <ARGOCD_PREFIX><domain>, for example argocd.dev.example.com.
+ARGOCD_PREFIX := $(shell sed -n 's/^domainPrefix: *//p' platform/argocd/app.yaml)
+
 # Argo CD reads values from Git, not from make. The few values in platform/
 # that must match settings here are written out there, and make lint checks
 # them. A key may appear several times (also as a list item); every
@@ -114,9 +118,13 @@ platform: ## Install Argo CD, which then manages itself and the platform from Gi
 	  platform/argocd/bootstrap.sh
 	@echo "Argo CD deploys from $(GIT_REPO_URL) at $(GIT_REVISION). See it with: make argocd-ui"
 
-argocd-ui: ## Open the Argo CD UI on https://localhost:8080 and print the admin password
+# Plain HTTP: argocd-server doesn't serve HTTPS (server.insecure in
+# platform/argocd/values.yaml). The connection stays on your machine.
+argocd-ui: ## Open the Argo CD UI on http://localhost:8080 and print the admin password
+	@domain=$$(kubectl -n argocd get secret in-cluster -o jsonpath='{.metadata.annotations.domain}' 2>/dev/null); \
+	  if [ -n "$$domain" ]; then echo "Also on https://$(ARGOCD_PREFIX)$$domain, with GitHub login or this admin account."; fi
 	@echo "User: admin  Password: $$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
-	kubectl -n argocd port-forward service/argocd-server 8080:443
+	kubectl -n argocd port-forward service/argocd-server 8080:80
 
 env: ## Deploy one dev environment: make env NAME=<env>
 	@test -n "$(NAME)" || { echo "usage: make env NAME=<env>" >&2; exit 1; }
@@ -148,6 +156,7 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,role,$(CLUSTER_NAME)-karpenter-node)
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,karpenter.sh/discovery,$(CLUSTER_NAME))
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,alias,$(KARPENTER_AMI_ALIAS))
+	@$(call check_value,platform/gateway/values.yaml,argocdPrefix,$(ARGOCD_PREFIX))
 	@$(call check_value,platform/eks/external-secrets/values.yaml,region,$(AWS_REGION))
 	@$(call check_value,platform/eks/external-secrets/values.yaml,prefix,/$(CLUSTER_NAME)/)
 	@$(call check_value,platform/dns/external-dns/values.yaml,txtOwnerId,$(CLUSTER_NAME))

@@ -4,10 +4,11 @@
 # Application is named after its folder. This file is deployed by the
 # Application for platform/root, so the ApplicationSet manages itself.
 #
-# Every Application gets its values from its own folder, plus the domain
-# when its app.yaml asks for it. What differs between clusters (repository,
-# revision, EKS or not, domain) isn't in Git: make platform writes it on
-# Argo CD's cluster Secret, and the clusters generators read it from there.
+# Every Application gets its values from its own folder, plus, when its
+# app.yaml asks for them, the domain and a second values file for clusters
+# with a domain. What differs between clusters (repository, revision, EKS
+# or not, domain) isn't in Git: make platform writes it on Argo CD's
+# cluster Secret, and the clusters generators read it from there.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -93,13 +94,20 @@ spec:
   # before Argo CD existed. Argo CD takes over that manager's fields before
   # applying, so a setting removed from Git is removed from the cluster too.
   #
-  # domainParameter names a Helm value, for example domainFilters[0], that
-  # gets the cluster's domain. It works for charts only, and only when the
-  # cluster has a domain: otherwise the chart's own value stays. index
-  # rather than .metadata.annotations.domain, which missingkey=error would
-  # reject on a cluster Secret written before the domain existed.
+  # domainParameter names a Helm value, for example domain, that gets the
+  # cluster's domain. It works for charts only, and only when the cluster
+  # has a domain: otherwise the chart's own value stays. domainPrefix, if
+  # set, goes in front: argocd. gives argocd.<domain>. index rather than
+  # .metadata.annotations.domain or .domainPrefix, which missingkey=error
+  # would reject when the key is missing.
+  #
+  # domainValues names a second values file in the folder, read after
+  # values.yaml, only when the cluster has a domain. It works for public
+  # charts only. It holds settings that make no sense without a domain,
+  # such as a route on the Gateway's HTTPS listener.
   templatePatch: |
     {{- $domain := index .metadata.annotations "domain" | default "" }}
+    {{- $domainValue := printf "%s%s" (index . "domainPrefix" | default "") $domain }}
     {{- if hasKey . "migrateFieldsFrom" }}
     metadata:
       annotations:
@@ -115,10 +123,13 @@ spec:
             releaseName: {{ .path.basename | quote }}
             valueFiles:
               - $values/{{ .path.path }}/values.yaml
+              {{- if and (hasKey . "domainValues") $domain }}
+              - $values/{{ .path.path }}/{{ .domainValues }}
+              {{- end }}
             {{- if and (hasKey . "domainParameter") $domain }}
             parameters:
               - name: {{ .domainParameter | quote }}
-                value: {{ $domain | quote }}
+                value: {{ $domainValue | quote }}
             {{- end }}
         - repoURL: {{ .metadata.annotations.repoURL | quote }}
           targetRevision: {{ .metadata.annotations.revision | quote }}
@@ -131,6 +142,6 @@ spec:
           helm:
             parameters:
               - name: {{ .domainParameter | quote }}
-                value: {{ $domain | quote }}
+                value: {{ $domainValue | quote }}
           {{- end }}
       {{- end }}

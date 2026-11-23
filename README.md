@@ -60,7 +60,7 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
   namespace: kube-system
   ```
   Or no chart: the folder itself is deployed, as a Helm chart or with a `kustomization.yaml`.
-- A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domain` in `platform/gateway`, and gets the domain there when the cluster has one.
+- A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domain` in `platform/gateway`, and gets the domain there when the cluster has one. `domainPrefix: argocd.` puts a name in front of it, as in `argocd.<domain>`. A public chart can also name a second values file with `domainValues`, which Argo CD reads only on a cluster with a domain.
 - Argo CD reads Git, not your disk: a change reaches the cluster only after you push.
 - The repository, branch and domain are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`). Run it again after changing one of them.
 
@@ -83,7 +83,7 @@ You need OpenTofu (version in `versions.env`), the AWS CLI, kubectl, Helm, and a
    kubectl -n argocd label secret repository argocd.argoproj.io/secret-type=repository
    unset TOKEN
    ```
-7. `make argocd-ui`, then open https://localhost:8080. It prints the admin password.
+7. `make argocd-ui`, then open http://localhost:8080. It prints the admin password.
 
 ### A domain for the environments (optional)
 
@@ -98,6 +98,34 @@ With a domain, every environment gets its own name, such as `alice.dev.example.c
    unset TOKEN
    ```
 3. Set `DOMAIN` in `local.mk`, then run `make platform` again. Argo CD then deploys `platform/dns/`.
+
+### Argo CD on your domain, with GitHub login (optional)
+
+With a domain, Argo CD's UI is also on `https://argocd.<domain>`, and the admin account from `make argocd-ui` works there. To log in with GitHub instead, for the members of one GitHub team only:
+
+1. In your GitHub organization, create the team, or pick one. Note the organization's name and the team's slug as they appear in the team's URL, `github.com/orgs/<organization>/teams/<team>`: Dex compares both exactly, capitals included.
+2. In the organization's settings, under Developer settings, register an OAuth App with:
+   - Homepage URL: `https://argocd.<domain>`
+   - Authorization callback URL: `https://argocd.<domain>/api/dex/callback`
+
+   Then generate a client secret.
+3. If the organization restricts access by OAuth Apps, approve this one in its settings (Third-party access). Otherwise Dex can't see who is in the team, and refuses everyone.
+4. Store the four values in SSM Parameter Store, next to the Cloudflare token:
+   ```
+   aws ssm put-parameter --region eu-central-1 --type String \
+     --name /on-demand-dev-envs/argocd-github-org --value <organization>
+   aws ssm put-parameter --region eu-central-1 --type String \
+     --name /on-demand-dev-envs/argocd-github-team --value <team>
+   aws ssm put-parameter --region eu-central-1 --type String \
+     --name /on-demand-dev-envs/argocd-github-client-id --value <client ID>
+   read -rs SECRET
+   aws ssm put-parameter --region eu-central-1 --type SecureString \
+     --name /on-demand-dev-envs/argocd-github-client-secret --value "$SECRET"
+   unset SECRET
+   ```
+5. External Secrets copies them into the Secret `argocd/argocd-github`. `kubectl -n argocd get externalsecret argocd-github` shows when it has. Then use "Log in via GitHub" on `https://argocd.<domain>`, or `argocd login argocd.<domain> --sso --grpc-web` from the CLI.
+
+Every member of the team gets full access to Argo CD, like the admin account. Anyone else is refused by Dex, before reaching Argo CD.
 
 ## Everyday work
 

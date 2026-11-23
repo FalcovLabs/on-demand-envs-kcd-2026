@@ -6,3 +6,10 @@ chart: argo-cd
 chartRepo: https://argoproj.github.io/argo-helm
 chartVersion: 10.11.7
 namespace: argocd
+# On a cluster with a domain, the UI answers on argocd.<domain>: the chart
+# builds Argo CD's URL from global.domain, and Dex sends users back there
+# after they log in with GitHub. values-domain.yaml adds the route through
+# the Gateway and GitHub login.
+domainParameter: global.domain
+domainPrefix: argocd.
+domainValues: values-domain.yaml

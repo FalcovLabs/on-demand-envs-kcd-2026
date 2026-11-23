@@ -4,6 +4,11 @@
 # app.yaml). Empty on kind and on EKS without a domain.
 domain: ""
 
+# Argo CD's UI answers on <argocdPrefix><domain>, on a listener of its own.
+# domainPrefix in platform/argocd/app.yaml must be the same; make lint
+# checks it.
+argocdPrefix: argocd.
+
 # The Let's Encrypt issuer of the wildcard certificate, from
 # platform/dns/cloudflare. letsencrypt-staging has much higher limits for a
 # cluster rebuilt often, but browsers refuse its certificates, and on a .dev

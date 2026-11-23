@@ -45,3 +45,26 @@ spec:
             matchExpressions:
               - key: on-demand-dev-envs/environment
                 operator: Exists
+    {{- if .Values.domain }}
+    # Argo CD's UI. It has a listener of its own because the one above only
+    # takes routes from dev environments, and labeling Argo CD's namespace
+    # as one would make teardown.sh delete it. The wildcard certificate
+    # covers this name too.
+    - name: argocd
+      protocol: HTTPS
+      port: 443
+      hostname: "{{ .Values.argocdPrefix }}{{ .Values.domain }}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: wildcard-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              # The namespace in platform/argocd/app.yaml.
+              kubernetes.io/metadata.name: argocd
+    {{- end }}

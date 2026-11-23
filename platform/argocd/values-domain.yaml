@@ -1,0 +1,97 @@
+# Values for the Argo CD chart named in app.yaml, read after values.yaml,
+# on a cluster with a domain only (domainValues in app.yaml). They put the
+# UI on https://argocd.<domain> through the Gateway, with GitHub login for
+# the members of one GitHub team. The admin account from make argocd-ui
+# works there too, as a way in when GitHub login fails.
+
+server:
+  # The route on the Gateway's argocd listener (platform/gateway). It names
+  # no hostname, so it takes the listener's: argocd.<domain>.
+  httproute:
+    enabled: true
+    # group and kind are the API server's defaults, written out because
+    # Argo CD would otherwise show the route as out of sync.
+    parentRefs:
+      - group: gateway.networking.k8s.io
+        kind: Gateway
+        name: dev-envs
+        namespace: gateway
+        sectionName: argocd
+    rules:
+      - matches:
+          - path:
+              type: PathPrefix
+              value: /
+        # The UI keeps requests open to receive live updates. Envoy ends
+        # every request after 15s by default; 0s turns that limit off.
+        timeouts:
+          request: 0s
+
+# Dex, bundled with Argo CD, logs users in with GitHub. Argo CD can't do it
+# alone, because GitHub doesn't offer OpenID Connect for user logins.
+dex:
+  enabled: true
+
+configs:
+  cm:
+    # Values that start with $argocd-github: come from the Secret of that
+    # name below, and Argo CD fills them in. So the OAuth App's credentials
+    # and the names of your GitHub organization and team stay out of Git.
+    dex.config: |
+      connectors:
+        - type: github
+          id: github
+          name: GitHub
+          config:
+            clientID: $argocd-github:clientID
+            clientSecret: $argocd-github:clientSecret
+            # Dex refuses everyone who isn't in this team.
+            orgs:
+              - name: $argocd-github:org
+                teams:
+                  - $argocd-github:team
+            # The team's slug, the name in its URL on GitHub, rather than
+            # its display name, which can contain spaces and capitals.
+            # Dex compares both names exactly.
+            teamNameField: slug
+  rbac:
+    # Only the team's members get past Dex, and they get full access, like
+    # the admin account.
+    policy.default: role:admin
+
+# Copies the OAuth App's credentials and the organization and team names
+# from SSM Parameter Store, like the Cloudflare token. Argo CD only reads
+# $<secret>:<key> values from Secrets with the label
+# app.kubernetes.io/part-of: argocd.
+extraObjects:
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: argocd-github
+    spec:
+      # How often the parameters are read again, so a new client secret
+      # reaches Argo CD without anyone running a command.
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: argocd-github
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/part-of: argocd
+      # The store adds the /<cluster name>/ prefix.
+      data:
+        - secretKey: clientID
+          remoteRef:
+            key: argocd-github-client-id
+        - secretKey: clientSecret
+          remoteRef:
+            key: argocd-github-client-secret
+        - secretKey: org
+          remoteRef:
+            key: argocd-github-org
+        - secretKey: team
+          remoteRef:
+            key: argocd-github-team

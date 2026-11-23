@@ -65,15 +65,16 @@ app_value() {
   sed -n "s/^$2: *//p" "$1"
 }
 
-# The domain the ApplicationSet passes to an app.yaml's domainParameter. A
-# fixed example, never your own DOMAIN: the result is posted on GitHub.
+# The domain the ApplicationSet passes to an app.yaml's domainParameter,
+# after its domainPrefix. A fixed example, never your own DOMAIN: the result
+# is posted on GitHub.
 domain=dev.example.com
 
 # render <checkout> <dir> writes <dir>/<Application>.yaml for every
 # Application the ApplicationSet creates from <checkout>.
 render() {
-  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param
-  local -a chart_ref domain_args
+  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param domain_values
+  local -a chart_ref domain_args values_args
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
     "$checkout"/platform/dns/*/app.yaml; do
@@ -89,10 +90,19 @@ render() {
     param=$(app_value "$app" domainParameter)
     domain_args=()
     if [[ -n $param ]]; then
-      domain_args=(--set "$param=$domain")
+      domain_args=(--set "$param=$(app_value "$app" domainPrefix)$domain")
     fi
+    domain_values=$(app_value "$app" domainValues)
     chart=$(app_value "$app" chart)
+    if [[ -z $chart && -n $domain_values ]]; then
+      echo "${dir#"$checkout"/}: domainValues only works for a chart named in app.yaml" >&2
+      return 1
+    fi
     if [[ -n $chart ]]; then
+      values_args=(--values "$dir/values.yaml")
+      if [[ -n $domain_values ]]; then
+        values_args+=(--values "$dir/$domain_values")
+      fi
       chart_repo=$(app_value "$app" chartRepo)
       # A chartRepo without a scheme is an OCI registry: Argo CD expects it
       # without oci://, Helm with it.
@@ -103,7 +113,7 @@ render() {
       fi
       helm template "${chart_ref[@]}" --version "$(app_value "$app" chartVersion)" \
         --name-template "$name" --namespace "$namespace" --kube-version "$kube_version" \
-        --values "$dir/values.yaml" ${domain_args[@]+"${domain_args[@]}"} \
+        "${values_args[@]}" ${domain_args[@]+"${domain_args[@]}"} \
         --include-crds >"$dest/$name.yaml"
     elif [[ -f $dir/Chart.yaml ]]; then
       helm template "$dir" \
