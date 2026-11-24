@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Q&A Board</title>
+    <style>
+        :root {
+            --primary-color: #2563EB;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f8fafc;
+            color: #1e293b;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 720px;
+            margin: 0 auto;
+            padding: 2rem 1rem;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        header h1 {
+            font-size: 1.8rem;
+            color: var(--primary-color);
+        }
+
+        header p {
+            color: #64748b;
+            font-size: 0.95rem;
+        }
+
+        .form-card {
+            background: white;
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        }
+
+        .form-card h2 {
+            font-size: 1.1rem;
+            margin-bottom: 1rem;
+            color: #334155;
+        }
+
+        .form-row {
+            display: flex;
+            gap: 0.75rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .form-row input[name="author"] {
+            flex: 0 0 160px;
+        }
+
+        .form-row input[name="text"] {
+            flex: 1;
+        }
+
+        input {
+            padding: 0.6rem 0.8rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input:focus {
+            border-color: var(--primary-color);
+        }
+
+        button {
+            padding: 0.6rem 1.4rem;
+            background: var(--primary-color);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        button:hover {
+            opacity: 0.9;
+        }
+
+        .questions-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .questions-header h2 {
+            font-size: 1.1rem;
+            color: #334155;
+        }
+
+        .refresh-btn {
+            padding: 0.4rem 0.8rem;
+            font-size: 0.85rem;
+            background: transparent;
+            color: var(--primary-color);
+            border: 1px solid var(--primary-color);
+        }
+
+        .question-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        .question-card {
+            background: white;
+            border-radius: 12px;
+            padding: 1rem 1.25rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 1rem;
+        }
+
+        .question-card.answered {
+            opacity: 0.6;
+        }
+
+        .question-content {
+            flex: 1;
+        }
+
+        .question-text {
+            font-size: 1rem;
+            margin-bottom: 0.25rem;
+        }
+
+        .question-meta {
+            font-size: 0.8rem;
+            color: #94a3b8;
+        }
+
+        .toggle-btn {
+            padding: 0.35rem 0.7rem;
+            font-size: 0.8rem;
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+
+        .toggle-btn.answered {
+            background: #16a34a;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 3rem 1rem;
+            color: #94a3b8;
+        }
+
+        .storage-badge {
+            display: inline-block;
+            font-size: 0.75rem;
+            padding: 0.2rem 0.6rem;
+            border-radius: 999px;
+            background: #f1f5f9;
+            color: #64748b;
+            margin-top: 0.4rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Q&A Board</h1>
+            <p>Ask a question during the talk</p>
+            <div style="margin-top: 0.4rem; display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap;">
+                <span id="env-badge" class="storage-badge"></span>
+                <span id="tag-badge" class="storage-badge"></span>
+                <span id="storage-badge" class="storage-badge"></span>
+            </div>
+        </header>
+
+        <div class="form-card">
+            <h2>Ask a Question</h2>
+            <form id="question-form">
+                <div class="form-row">
+                    <input type="text" name="author" placeholder="Your name" required>
+                    <input type="text" name="text" placeholder="Type your question..." required>
+                </div>
+                <button type="submit">Submit</button>
+            </form>
+        </div>
+
+        <div class="questions-header">
+            <h2>Questions</h2>
+            <button class="refresh-btn" onclick="loadQuestions()">Refresh</button>
+        </div>
+
+        <div id="questions" class="question-list">
+            <div class="empty-state">No questions yet. Be the first to ask!</div>
+        </div>
+    </div>
+
+    <script>
+        const form = document.getElementById('question-form');
+        const questionsEl = document.getElementById('questions');
+
+        async function loadQuestions() {
+            try {
+                const res = await fetch('/api/questions');
+                const questions = await res.json();
+                renderQuestions(questions);
+            } catch (err) {
+                console.error('Failed to load questions:', err);
+            }
+        }
+
+        function renderQuestions(questions) {
+            if (!questions || questions.length === 0) {
+                questionsEl.innerHTML = '<div class="empty-state">No questions yet. Be the first to ask!</div>';
+                return;
+            }
+
+            questionsEl.innerHTML = questions.map(q => `
+                <div class="question-card ${q.answered ? 'answered' : ''}">
+                    <div class="question-content">
+                        <div class="question-text">${escapeHtml(q.text)}</div>
+                        <div class="question-meta">Asked by ${escapeHtml(q.author)}</div>
+                    </div>
+                    <button class="toggle-btn ${q.answered ? 'answered' : ''}" onclick="toggleAnswer(${q.id})">
+                        ${q.answered ? 'Answered' : 'Mark Answered'}
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        async function toggleAnswer(id) {
+            try {
+                await fetch(`/api/questions/${id}`, { method: 'PATCH' });
+                loadQuestions();
+            } catch (err) {
+                console.error('Failed to toggle answer:', err);
+            }
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(form);
+            const body = {
+                author: formData.get('author'),
+                text: formData.get('text')
+            };
+
+            try {
+                await fetch('/api/questions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                form.reset();
+                loadQuestions();
+            } catch (err) {
+                console.error('Failed to submit question:', err);
+            }
+        });
+
+        loadQuestions();
+
+        async function loadInfo() {
+            try {
+                const res = await fetch('/api/info');
+                const info = await res.json();
+                document.getElementById('storage-badge').textContent =
+                    info.storage === 'memory' ? 'In-memory storage' : 'PostgreSQL storage';
+                document.getElementById('env-badge').textContent = info.env || '';
+                document.getElementById('tag-badge').textContent = info.image_tag ? 'tag: ' + info.image_tag : '';
+            } catch (err) {
+                console.error('Failed to load info:', err);
+            }
+        }
+        loadInfo();
+    </script>
+</body>
+</html>

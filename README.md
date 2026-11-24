@@ -33,7 +33,11 @@ platform/             everything Argo CD deploys, one folder per component
     cert-manager/     gets the wildcard certificate from Let's Encrypt
     cloudflare/       the Cloudflare API token and the Let's Encrypt issuers
     external-dns/     points *.<domain> at the Gateway's load balancer
-.github/workflows/    the pull request check that comments with what Argo CD would deploy
+apps/qna-board/       the demo app every dev environment runs: a Q&A board for talks
+  backend/            REST API in Go, which stores the questions in Postgres
+  frontend/           one HTML page served by nginx, which passes /api to the backend
+.github/workflows/    the pull request check that comments with what Argo CD would deploy,
+                      and the build of the demo app's images
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
 local.mk.example      your personal settings; copy it to local.mk
@@ -141,6 +145,13 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 
 **Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS, `platform/dns/<name>/` if it needs a domain) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
 
+**Publish the demo app's images:** a pull request that changes `apps/qna-board/` builds both images for `linux/amd64` and `linux/arm64`, without pushing them. Once it's merged, push a tag:
+```
+git tag qna-board-v1.0.0
+git push origin qna-board-v1.0.0
+```
+The workflow then pushes `ghcr.io/<owner>/qna-board-backend:1.0.0` and `ghcr.io/<owner>/qna-board-frontend:1.0.0`, where `<owner>` is the repository's owner. GitHub makes a new package private: after the first push, set both packages to public in their package settings, so clusters can pull them without credentials.
+
 **Remove a component** (not tested yet):
 
 1. Delete its folder and push. The Application stays, but it isn't updated anymore.
@@ -157,6 +168,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
+| Base images of the demo app | the `Dockerfile`s in `apps/qna-board/` |
 
 Argo CD can't read `versions.env`, so the cluster name and the AMI version are written again in `platform/eks/`. `make lint` checks that they still match.
 
