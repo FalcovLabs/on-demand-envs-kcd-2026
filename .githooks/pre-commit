@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Git runs this before every commit, once make hooks has pointed this clone
+# at .githooks/. It checks what is about to be committed; make lint runs
+# the same check on every file.
+exec "$(git rev-parse --show-toplevel)/.githooks/check-private.sh" --staged

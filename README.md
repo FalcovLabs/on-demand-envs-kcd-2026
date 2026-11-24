@@ -44,7 +44,10 @@ apps/                 the apps a dev environment can run, one folder each, with 
 envs/                 one folder per dev environment: the app it runs, its values, and
                       scale-to-zero.yaml if it scales to zero
 .github/workflows/    the pull request check that comments with what Argo CD would deploy,
-                      and the build of the demo app's images
+                      make lint on every pull request, and the build of the demo app's images
+.githooks/            the check make hooks runs before each commit
+.claude/settings.json commands Claude Code refuses to run here
+AGENTS.md             instructions for coding agents
 Makefile              every command; run make help
 versions.env          versions of the CLI tools and of what only OpenTofu installs
 local.mk.example      your personal settings; copy it to local.mk
@@ -140,7 +143,8 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 
 ## Everyday work
 
-- Run `make lint` before you push.
+- Run `make lint` before you push. CI runs it on every pull request too. Besides formatting and validation, it checks that every version is exact, that the ApplicationSets keep the settings that stop them from deleting Applications, and that no file contains an AWS account ID or the domain in your `local.mk`.
+- Run `make hooks` once in your clone. Git then checks each commit for AWS account IDs and your domain before it's made. Nothing checks for secrets such as API tokens: keep them out of files, as the commands above do with `read -rs`.
 - A pull request that changes `platform/`, `envs/` or a chart in `apps/` gets a comment that shows what Argo CD would deploy once it's merged: the manifests of every Application, as a diff against the branch it merges into. It's rendered from Git without a cluster, so changes made by hand in the cluster don't show. To see it before you push:
   ```
   git worktree add /tmp/main origin/main

@@ -1,0 +1,100 @@
+# AGENTS.md
+
+Demo repository for a talk at KCD Suisse Romande (10 December 2026): Kubernetes dev environments that cost no compute while nobody uses them. Real traffic scales them, not a schedule. People clone the repo after the talk and run it in their own AWS account, so everything must work for a stranger, and nothing may depend on our accounts.
+
+[README.md](README.md) explains how the demo works and the everyday procedures: adding or removing a component, an environment or an app, publishing images, and where versions and timings live. This file adds what an agent needs on top of it.
+
+## Commands
+
+- The Makefile is the interface, and `make help` lists the targets. Use a target instead of the `tofu`, `helm` or `kubectl` commands it wraps. If a target is missing, add it to the Makefile.
+- The OpenTofu binary is `tofu`, never `terraform`.
+- `make lint` checks OpenTofu formatting and validation, the Helm charts, the Kustomize folders, the shell scripts and the values copied from the Makefile, and every rule under "Never" that a tool can check. CI runs it on every pull request; run it before you push. When a new rule can be checked by a tool, add the check to `make lint` instead of only writing the rule here.
+- `make hooks` turns on this clone's pre-commit hook, which looks for AWS account IDs and your `DOMAIN` in what is about to be committed.
+- `platform/root/diff.sh <base checkout> <checkout> <empty output dir>` renders what Argo CD would deploy, compared with another checkout, without a cluster. Pull requests get the same diff as a comment. It renders the way the ApplicationSets do, so change it together with them.
+- `make env NAME=<env> [APP=<app>]` only writes `envs/<env>/`. Nothing reaches a cluster until it's pushed.
+- `make demo-reset` and `make local-up` aren't implemented yet and stop with an error. `make destroy` hasn't been tested end to end.
+
+## Ask first, every time
+
+One approval covers one command, not the rest of the session.
+
+- Anything that costs money or changes the EKS cluster: every `make` target except `help`, `lint`, `hooks`, `env`, `plan` and `local-*`; `tofu apply` and `tofu destroy`; `helm install`, `upgrade` and `uninstall`; `kubectl apply`, `delete`, `patch`, `annotate` and `scale`.
+- Sending requests to a dev environment: a cold start can launch a Karpenter node.
+
+Read-only commands (`make plan`, `kubectl get`, `describe`, `logs`) are fine, and so is anything on a local kind cluster.
+
+## Never
+
+Where a tool checks a rule, the rule says which one. When a check fails, fix the change, not the check. If you think the check itself is wrong, say so instead of changing it.
+
+- Commit OpenTofu state (`*.tfstate`), `.terraform/`, kubeconfigs (`.kube/`), `local.mk`, AWS account IDs, ARNs, real domain names or secrets. `.gitignore` keeps those files out. `make lint` and the pre-commit hook reject AWS account IDs and the `DOMAIN` in your `local.mk`. No tool looks for secrets such as API tokens, so never write one in a file. Settings that differ per person go in `local.mk` (see `local.mk.example`), in SSM Parameter Store, or in the Argo CD cluster Secret that `make platform` writes.
+- Use `latest`, an unpinned chart, or a version range. `make lint` checks the charts, image tags, Dockerfiles, the Gateway API release URL, and the module and provider versions in `infra/eks/`.
+- Use vendor products or EKS Auto Mode: CNCF and open-source projects only. Auto Mode doesn't support another CNI, and it hides Karpenter, which the talk shows. The repo uses OpenTofu because Terraform 1.6 and later is under the BSL, not an open-source licence. `make lint` rejects Auto Mode (`compute_config`).
+- Add features to the demo app (`apps/qna-board/`) unless asked. It stays simple on purpose.
+- Run `helm upgrade`, `rollback` or `uninstall` on the `cilium` or `gateway-api-crds` releases, or delete their Helm records. They record OpenTofu's first install, and without them OpenTofu would install both again. `.claude/settings.json` makes Claude Code refuse these commands in their usual forms. That isn't a security boundary, and other agents don't read that file.
+- Remove `applicationsSync: create-update` or `preserveResourcesOnDeletion: true` from an ApplicationSet. On 21 November 2026, without them, an ApplicationSet that briefly generated no Application made Argo CD delete itself, Cilium and Karpenter. `make lint` checks every ApplicationSet.
+- Set a CNPG `Cluster`'s `spec.instances` to `0`: the controller rejects it. Postgres scales to zero with the annotation `cnpg.io/hibernation=on`. `make lint` checks each environment as Argo CD renders it.
+- Add a `replicas` field to an app's Deployments: Argo CD's self-heal would undo the count KEDA sets. `make lint` checks each environment as Argo CD renders it.
+
+## Where things go
+
+- AWS resources live only in `infra/eks/`, created by OpenTofu. Argo CD deploys everything inside the cluster from Git, except the EKS add-ons (CoreDNS, EBS CSI driver, Pod Identity agent). OpenTofu installs Cilium and the Gateway API CRDs once, from their files in `platform/`: change them there, not in `infra/eks/`.
+- AWS resources that cluster components use, such as Karpenter's IAM roles and queue, have fixed names derived from the cluster name, so manifests in `platform/` never need values from OpenTofu's outputs.
+- Argo CD deploys `GIT_REPO_URL` at `GIT_REVISION` (default: origin and the current branch), so a change reaches the cluster only once it's pushed. `make platform` stores both in the cluster; run it again to switch branches. After a switch, Argo CD may read the old commit for a few minutes, so check that the Applications show the new one before relying on it.
+- Each folder under `platform/` with an `app.yaml` becomes one Application. Start from the closest example: `platform/keda/` (public chart), `platform/gateway/` (our own chart) or `platform/gateway-api/` (Kustomize). The comments in `platform/root/applicationset.yaml` explain every `app.yaml` key.
+- `platform/eks/` is deployed only on EKS, and `platform/dns/` only on EKS with a domain. Everything else in `platform/`, `apps/` and `envs/` must run unchanged on a local kind cluster, so AWS-only settings go in `platform/eks/`.
+- A component takes values only from its own folder. The one exception is the cluster's domain, through `domainParameter`, `domainPrefix` and `domainValues` in `app.yaml`.
+- Pin each version in one place, the one listed in the README under "Where versions live". Provider constraints in `infra/eks/*.tf` must be literals, and `.terraform.lock.hcl` is committed. OpenTofu keeps Terraform's file and directory names (`.terraform/`, `.terraform.lock.hcl`, `*.tfstate`), so those names aren't leftovers.
+- Argo CD can't read the Makefile or `versions.env`, so the values it needs from them (cluster name, AMI alias, region, SSM prefix, ExternalDNS owner ID, Argo CD's host prefix) are written out again where they're used. A `check_value` line in the Makefile's `lint` target checks each one. Change every copy of a value together, and add a `check_value` line for a new one.
+- Every always-on component tolerates the system taint `CriticalAddonsOnly` and has the node affinity `karpenter.sh/nodepool DoesNotExist`. A new platform component needs both, because one platform pod on a Karpenter node keeps that node running forever. Only dev environments run on Karpenter nodes. Neither setting changes anything on kind.
+- All always-on components share the system nodes, which have a pod limit (`maxPods` in `infra/eks/nodes.tf`). Keep their replica counts low: the HTTP add-on already runs fewer than its chart's defaults.
+- The app's chart knows nothing about KEDA. An environment's scale-to-zero resources come from the chart in `platform/dev-envs/scale-to-zero/`, filled from `envs/<env>/scale-to-zero.yaml`.
+
+## Looks wrong, but is deliberate
+
+Routing and scaling:
+
+- An environment's `HTTPRoute` points at `keda-add-ons-http-interceptor-proxy` in the `keda` namespace, port 8080, not at the frontend. If it pointed at the frontend, the interceptor would never see a request, and nothing would scale up.
+- Each environment's `ReferenceGrant` is in the `keda` namespace, because a grant must be in the namespace of the Service it opens. The scale-to-zero chart creates one per environment.
+- The backend has no route. The frontend's nginx passes `/api` to it, so every request reaches the interceptor as frontend traffic. The frontend's and the backend's `ScaledObject`s use the same `external-push` trigger, on the `InterceptorRoute` named after the frontend Service, so the backend starts with the frontend, not after it. The backend retries its database connection and stays unready until Postgres answers.
+- Environments use `InterceptorRoute` and their own `ScaledObject`s, not `HTTPScaledObject`, which most tutorials show and which is deprecated since HTTP add-on 0.14. Each `ScaledObject` is in sync wave 1, after its `InterceptorRoute`. Created before it, KEDA falls back to a CPU metric, and the Deployment never starts from zero.
+- Don't scale on Hubble L7 metrics or Envoy upstream metrics. Both were tried, and neither fires while the Deployment is at zero, because Envoy returns a 503 without passing the request on.
+
+OpenTofu and the first install:
+
+- Everything OpenTofu installs in the cluster must plan before the cluster exists, or a fresh `make up` fails at the plan. Use `helm_release` or the kubernetes provider's typed resources (such as `kubernetes_config_map_v1`), never `kubectl_manifest` or `kubernetes_manifest`. This is why the Gateway API CRDs go through the local chart `infra/eks/charts/gateway-api-crds/`. Don't rename or move that chart: OpenTofu's state stores its path.
+- The `helm_release` resources for Cilium and the Gateway API CRDs have `ignore_changes = all`: OpenTofu installs them once, and Argo CD makes every later change. Their `app.yaml` sets `migrateFieldsFrom: terraform-provider-helm`, so that Argo CD can take over the fields OpenTofu's Helm provider set.
+- Cilium reads the API server's address from the ConfigMap `kube-system/kubernetes-api-endpoint` (`k8sServiceHostRef`), which OpenTofu writes. `k8sServiceHost: auto` doesn't work, because it needs Helm's `lookup`, which Argo CD doesn't support. Without the ConfigMap, Cilium pods can't start, and `make up` writes it again.
+- Argo CD manages itself. `make platform` (`platform/argocd/bootstrap.sh`) installs it once with `helm template | kubectl apply`, leaving no Helm release on purpose, and skips that step once the `argocd` Application exists.
+
+Argo CD:
+
+- Hubble's certificates come from a CronJob (`hubble.tls.auto.method: cronJob`). With the chart's default, every render creates new certificates, which Argo CD would show as a change at every refresh.
+- The Gateway API CRDs have `Prune=false,Delete=false`, because deleting a CRD deletes every Gateway and HTTPRoute.
+- To delete a component, remove its folder from Git first, then delete its Application in the Argo CD UI with a cascading propagation policy. In the other order, the ApplicationSet creates the Application again.
+- The templates in `platform/root/templates/` and `platform/dev-envs/templates/` load their ApplicationSet with `.Files.Get`. Otherwise Helm would try to fill in the ApplicationSet's own Go templates.
+- Every Application uses `ServerSideApply`, `SkipDryRunOnMissingResource` and retries. Some CRDs are too large for client-side apply, and `dev-nodepool` uses CRDs from the `karpenter` Application, which may sync later.
+
+## Order and timing constraints
+
+- The system node group depends on the Cilium `helm_release` in `infra/eks/`. Keep that dependency: with no default networking add-ons, nodes stay NotReady until Cilium runs.
+- Bump the Gateway API CRDs before Cilium: Cilium's operator enables its Gateway API support only if the CRDs exist when it starts.
+- Argo CD syncs Cilium automatically, one node at a time (`maxUnavailable: 1`), and Cilium is the network of the whole cluster. Review Cilium changes carefully.
+- Every Karpenter NodePool sets the startup taint `node.cilium.io/agent-not-ready` (`NoExecute`). Without it, pods can start before Cilium is ready on the node, and cold starts sometimes fail.
+- A cold start that needs a new node takes about 60-90s. The interceptor holds a request for up to `interceptor.readinessTimeout` (`platform/keda-add-ons-http/values.yaml`). Each environment's `route.timeout` (`envs/<env>/values.yaml`) must be longer than that, and `make lint` checks it. Envoy's own default is 15s.
+- Teardown (`infra/eks/teardown.sh`, run by `make destroy` before `tofu destroy`) deletes what OpenTofu's state doesn't know: Karpenter's nodes, the Gateway's load balancer, and the volumes behind PVCs. Argo CD's application controller stops first, so self-heal can't recreate what teardown deletes. EC2NodeClasses must go while Karpenter still runs, because it deletes the instance profiles it created only then. The script finds environments by the namespace label `on-demand-dev-envs/environment`, which the dev-envs ApplicationSet sets. The Gateway also accepts routes only from namespaces with that label.
+- The KEDA HTTP add-on is beta: read its release notes before bumping it.
+
+## Timings, comments and docs
+
+- Each scaling timing is set once, in the folder of the component that uses it, with a comment that gives the value for real use. The values are short for the talk (about 60s), so that the audience sees scale-down. The README's "Timings" table lists them; update it when one changes.
+- Storage doesn't scale to zero: PVCs keep billing at zero replicas. Don't claim otherwise in docs or comments.
+- Comments explain why, not what, for someone reading the repo after the talk. Keep them short and in plain language, with no figures of speech.
+- When a change affects a procedure, version or timing that the README describes, update the README in the same change.
+- Keep commits small: one logical change each, never dozens of files in one commit.
+
+## Done means
+
+1. `make lint` passes.
+2. For a change in `platform/`, `envs/` or an app's chart, the diff from `platform/root/diff.sh` shows changes only in the Applications you meant to change.
+3. For a change to scaling, routing or Karpenter, run a full cycle on a cluster and report the timings. Start with the environment at zero, request its host, and watch the pods and nodes come up. Then stop the traffic and check that the pods go back to zero, and that the database and the node do too once Postgres hibernation exists. Say which cluster you used. Karpenter and node removal can only be checked on EKS, where every command needs approval.

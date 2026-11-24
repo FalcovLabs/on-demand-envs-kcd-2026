@@ -1,0 +1,67 @@
+# Runs make lint on every pull request and on every push to main, so its
+# checks hold even when nobody ran it before pushing: formatting, OpenTofu
+# validation, charts, scripts, exact versions, the ApplicationSets' safety
+# settings, and AWS account IDs in committed files. It needs no cluster and
+# no cloud account. Without a local.mk, it can't check for anyone's domain:
+# the pre-commit hook (make hooks) does that before a commit is made.
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A new push replaces the run for the previous one.
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Unlike the default shell, fails a step when any command in a pipe fails.
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The versions in versions.env, rather than the ones the runner image
+      # happens to ship. kustomize is the release Argo CD bundles, so the
+      # Kustomize folders build as Argo CD builds them.
+      - name: Install OpenTofu, Helm and kustomize
+        run: |
+          source versions.env
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+
+          tofu=tofu_${OPENTOFU_VERSION}_linux_amd64.tar.gz
+          release=https://github.com/opentofu/opentofu/releases/download/v$OPENTOFU_VERSION
+          curl -fsSLO "$release/$tofu"
+          curl -fsSL "$release/tofu_${OPENTOFU_VERSION}_SHA256SUMS" | grep " $tofu\$" | sha256sum -c -
+          tar -xzf "$tofu" -C "$bin" tofu
+
+          helm=helm-v$HELM_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "https://get.helm.sh/$helm"
+          curl -fsSLO "https://get.helm.sh/$helm.sha256sum"
+          sha256sum -c "$helm.sha256sum"
+          tar -xzf "$helm" -C "$bin" --strip-components=1 linux-amd64/helm
+
+          kustomize=kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz
+          release=https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv$KUSTOMIZE_VERSION
+          curl -fsSLO "$release/$kustomize"
+          curl -fsSL "$release/checksums.txt" | grep " $kustomize\$" | sha256sum -c -
+          tar -xzf "$kustomize" -C "$bin" kustomize
+
+          echo "$bin" >>"$GITHUB_PATH"
+
+      - run: make lint KUSTOMIZE="kustomize build"

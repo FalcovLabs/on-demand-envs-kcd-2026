@@ -11,8 +11,26 @@ crash.*.log
 *.tfvars
 *.tfvars.json
 
-# Kubeconfigs written by make. They hold cluster endpoints and credentials.
+# Local overrides of the OpenTofu code and the CLI's own configuration.
+# Both can hold credentials or point at another state backend.
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Kubeconfigs. They hold cluster endpoints and credentials. make writes them
+# in .kube/; the other names catch copies saved elsewhere.
 .kube/
+kubeconfig
+*.kubeconfig
 
 # Personal settings such as the AWS profile. See local.mk.example.
 local.mk
+
+# Coding agents' personal settings and notes. AGENTS.md and
+# .claude/settings.json are shared, and committed.
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/

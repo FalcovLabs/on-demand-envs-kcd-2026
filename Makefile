@@ -76,7 +76,14 @@ check_value = v=$$(sed -n 's|^[ -]*$(2): *||p' $(1) | sort -u); \
 
 not_implemented = @echo "make $@: not implemented yet" >&2; exit 1
 
-.PHONY: help state plan up kubeconfig platform argocd-ui env demo-reset destroy local-up lint eks-init
+# What make lint checks.
+PLATFORM_APPS := $(wildcard platform/*/app.yaml platform/eks/*/app.yaml platform/dns/*/app.yaml)
+KUSTOMIZATIONS := $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)
+# The pull request workflow sets it to the kustomize release Argo CD
+# bundles (versions.env). Locally, the one built into kubectl is enough.
+KUSTOMIZE ?= kubectl kustomize
+
+.PHONY: help state plan up kubeconfig platform argocd-ui env demo-reset destroy local-up hooks lint eks-init
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -146,7 +153,13 @@ destroy: eks-init ## Delete dev environments and Karpenter nodes, then the clust
 local-up: ## Create a kind cluster with Cilium and the platform, no AWS
 	$(not_implemented)
 
-lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize folders, scripts and copied values
+# Git doesn't run the hooks a repository brings by itself. This tells Git,
+# for this clone only, to run the ones in .githooks/. To undo it:
+# git config --unset core.hooksPath
+hooks: ## Check every commit for AWS account IDs and your domain before it's made
+	git config core.hooksPath .githooks
+
+lint: ## Check formatting, validate the code, charts and scripts, and check the rules in AGENTS.md
 	$(TOFU) fmt -check -recursive infra
 	$(EKS_TOFU) init -backend=false -input=false >/dev/null
 	$(EKS_TOFU) validate
@@ -162,9 +175,39 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	    t=$$(sed -n 's/^  timeout: *\([0-9]*\)s$$/\1/p' "$$f"); \
 	    [ -z "$$t" ] || [ "$$t" -gt "$$readiness" ] || { echo "$$f: route timeout $${t}s must be longer than the interceptor's readinessTimeout, $${readiness}s" >&2; exit 1; }; \
 	  done
-	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)); do \
-	  kubectl kustomize "$$dir" >/dev/null || { echo "kubectl kustomize $$dir failed" >&2; exit 1; }; done
-	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh); do bash -n "$$script" || exit 1; done
+	@for dir in $(dir $(KUSTOMIZATIONS)); do \
+	  $(KUSTOMIZE) "$$dir" >/dev/null || { echo "$(KUSTOMIZE) $$dir failed" >&2; exit 1; }; done
+	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh .githooks/*); do bash -n "$$script" || exit 1; done
+	@# Every version is exact, with no "latest" and no range: a version that
+	@# moves would change what a cluster runs without a commit.
+	@bad=$$(grep -HE '^chartVersion:' $(PLATFORM_APPS) | grep -vE ':chartVersion: v?[0-9]+\.[0-9]+\.[0-9]+$$'; \
+	  for f in $(PLATFORM_APPS); do grep -q '^chart:' "$$f" && ! grep -q '^chartVersion:' "$$f" && echo "$$f: chart without chartVersion"; done; \
+	  grep -HnE '^ *version *= *"' infra/eks/*.tf | grep -vE '= *"[0-9]+\.[0-9]+\.[0-9]+"'; \
+	  grep -HnE '^appVersion:' $(wildcard apps/*/chart/Chart.yaml) | grep -vE ': *"?[0-9]+\.[0-9]+\.[0-9]+"?$$'; \
+	  grep -rHnE '(image:.*:latest|tag: *"?latest"?) *$$' platform apps envs --include='*.yaml'; \
+	  grep -HnE 'https://' $(KUSTOMIZATIONS) | grep -vE '/v[0-9]+\.[0-9]+\.[0-9]+/'; \
+	  awk 'toupper($$1) == "FROM" { i = 2; while ($$i ~ /^--/) i++; if (tolower($$(i + 1)) == "as") stage[$$(i + 2)] = 1; \
+	    if (!($$i in stage) && ($$i !~ /:/ || $$i ~ /:latest$$/)) print FILENAME ": " $$0 }' $(wildcard apps/*/*/Dockerfile)); \
+	  [ -z "$$bad" ] || { echo "$$bad" >&2; echo "Pin each of these to an exact version." >&2; exit 1; }
+	@# EKS Auto Mode doesn't support another CNI, and it hides Karpenter.
+	@! grep -Hn 'compute_config' infra/eks/*.tf || { echo "EKS Auto Mode (compute_config) isn't used here: Cilium and Karpenter replace it." >&2; exit 1; }
+	@# Without these two settings, an ApplicationSet that briefly generates
+	@# nothing deletes every Application and what it deployed.
+	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
+	  grep -qE '^ +applicationsSync: create-update$$' "$$f" && grep -qE '^ +preserveResourcesOnDeletion: true$$' "$$f" || \
+	  { echo "$$f: needs applicationsSync: create-update and preserveResourcesOnDeletion: true" >&2; exit 1; }; done
+	@# Each dev environment as Argo CD renders it. With a replicas field,
+	@# self-heal would undo the count KEDA sets. CNPG rejects 0 instances:
+	@# Postgres scales to zero by hibernation instead.
+	@set -o pipefail; for dir in $(dir $(wildcard envs/*/app.yaml)); do \
+	  env=$$(basename "$$dir"); app=$$(sed -n 's/^app: *//p' "$${dir}app.yaml"); \
+	  helm template "$$env" "apps/$$app/chart" -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" | \
+	  awk -v env="$$dir" '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
+	    kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
+	    kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
+	    END { exit bad }' || exit 1; \
+	done
+	@DOMAIN='$(DOMAIN)' .githooks/check-private.sh
 	@$(call check_value,platform/eks/karpenter/values.yaml,clusterName,$(CLUSTER_NAME))
 	@$(call check_value,platform/eks/karpenter/values.yaml,interruptionQueue,$(CLUSTER_NAME)-karpenter)
 	@$(call check_value,platform/eks/dev-nodepool/ec2nodeclass.yaml,role,$(CLUSTER_NAME)-karpenter-node)
