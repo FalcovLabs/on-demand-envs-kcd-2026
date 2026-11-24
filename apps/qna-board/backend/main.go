@@ -1,20 +1,23 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 // --- Domain ---
@@ -35,7 +38,8 @@ type Store interface {
 	List() ([]Question, error)
 	Create(author, text string) (Question, error)
 	ToggleAnswered(id int) (Question, error)
-	Health() error
+	// Ready returns an error while the store can't serve requests.
+	Ready() error
 }
 
 // --- In-memory store ---
@@ -91,24 +95,58 @@ func (s *MemoryStore) ToggleAnswered(id int) (Question, error) {
 	return Question{}, ErrNotFound
 }
 
-func (s *MemoryStore) Health() error {
+func (s *MemoryStore) Ready() error {
 	return nil
 }
 
 // --- PostgreSQL store ---
 
+// In a dev environment, the backend and Postgres start from zero at the
+// same time, and Postgres usually takes longer. So the backend doesn't
+// wait for it before serving HTTP: connect retries in the background, and
+// the store reports itself not ready until the table exists.
 type PGStore struct {
-	db *sql.DB
+	db        *sql.DB
+	connected atomic.Bool
 }
 
 func NewPGStore(databaseURL string) (*PGStore, error) {
-	db, err := sql.Open("postgres", databaseURL)
+	// Through a Connector, unlike sql.Open, each query's deadline also
+	// applies to opening the connection.
+	connector, err := pq.NewConnector(databaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
+		// A URL parse error quotes the whole URL, password included. Keep
+		// only the reason, so the password stays out of the logs.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
 	}
-	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("ping db: %w", err)
+	return &PGStore{db: sql.OpenDB(connector)}, nil
+}
+
+// connect retries until Postgres accepts connections and the table
+// exists. Exiting instead would make Kubernetes restart the container with
+// a growing delay, which can add tens of seconds to a cold start.
+func (s *PGStore) connect() {
+	for {
+		err := s.migrate()
+		if err == nil {
+			break
+		}
+		log.Printf("Waiting for PostgreSQL: %v", err)
+		time.Sleep(time.Second)
 	}
+	s.connected.Store(true)
+	log.Println("Connected to PostgreSQL")
+}
+
+func (s *PGStore) migrate() error {
+	// Without a deadline, a connection to an address that doesn't answer
+	// waits for the operating system's TCP timeout, which takes minutes.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	query := `CREATE TABLE IF NOT EXISTS questions (
 		id SERIAL PRIMARY KEY,
@@ -117,12 +155,11 @@ func NewPGStore(databaseURL string) (*PGStore, error) {
 		answered BOOLEAN DEFAULT FALSE,
 		created_at TIMESTAMP DEFAULT NOW()
 	);`
-	if _, err := db.Exec(query); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+	if _, err := s.db.ExecContext(ctx, query); err != nil {
+		return fmt.Errorf("migrate: %w", err)
 	}
 	log.Println("Migration completed")
-
-	return &PGStore{db: db}, nil
+	return nil
 }
 
 func (s *PGStore) List() ([]Question, error) {
@@ -164,8 +201,15 @@ func (s *PGStore) ToggleAnswered(id int) (Question, error) {
 	return q, err
 }
 
-func (s *PGStore) Health() error {
-	return s.db.Ping()
+// Ready checks the connection every time, so the backend also becomes not
+// ready if Postgres stops after the first connection.
+func (s *PGStore) Ready() error {
+	if !s.connected.Load() {
+		return errors.New("not connected to PostgreSQL yet")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return s.db.PingContext(ctx)
 }
 
 // --- HTTP handlers ---
@@ -202,7 +246,7 @@ func main() {
 		}
 		store = pg
 		storageMode = "postgresql"
-		log.Println("Connected to PostgreSQL")
+		go pg.connect()
 	}
 
 	mux := http.NewServeMux()
@@ -210,6 +254,7 @@ func main() {
 	mux.HandleFunc("/api/questions/", handleQuestion)
 	mux.HandleFunc("/api/info", handleInfo)
 	mux.HandleFunc("/api/health", handleHealth)
+	mux.HandleFunc("/api/ready", handleReady)
 
 	log.Printf("Server starting on port %s", port)
 	log.Fatal(http.ListenAndServe(":"+port, mux))
@@ -304,11 +349,22 @@ func handleInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleHealth answers as long as the process runs, for the liveness
+// probe. It doesn't check the database: restarting the backend wouldn't
+// bring Postgres up any sooner.
 func handleHealth(w http.ResponseWriter, r *http.Request) {
-	if err := store.Health(); err != nil {
-		http.Error(w, "Storage unhealthy", http.StatusServiceUnavailable)
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"status":"ok"}`))
+}
+
+// handleReady answers 200 only while the store can serve questions, for
+// the readiness probe: Kubernetes sends no traffic to the backend before
+// that.
+func handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := store.Ready(); err != nil {
+		http.Error(w, "Storage not ready", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"status":"ok"}`))
+	w.Write([]byte(`{"status":"ready"}`))
 }
