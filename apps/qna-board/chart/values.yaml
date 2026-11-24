@@ -1,0 +1,51 @@
+# Values for the qna-board chart. The ApplicationSet in platform/dev-envs
+# sets environment and host; envs/<name>/values.yaml can change the rest
+# for one environment.
+
+# The environment's name: the name of its folder in envs/.
+environment: ""
+
+# The host name the environment answers on: <environment>.<domain>, or
+# <environment>.localhost on a cluster without a domain.
+host: ""
+
+# The Gateway in platform/gateway.
+gateway:
+  name: dev-envs
+  namespace: gateway
+
+# Where .github/workflows/qna-board-images.yaml pushes the images. Both are
+# tagged with the chart's appVersion. A fork that builds its own images
+# sets its own registry here.
+imageRegistry: ghcr.io/falcovlabs
+
+frontend:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+backend:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+database:
+  # The smallest of CloudNativePG's image variants, so a new node pulls it
+  # faster during a cold start. Same major version as the default of the
+  # operator in platform/cloudnative-pg.
+  image: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  storage: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

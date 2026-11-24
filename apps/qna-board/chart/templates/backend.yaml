@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qna-board-backend
+  labels:
+    {{- include "qna-board.labels" (list . "backend") | nindent 4 }}
+spec:
+  # No replicas field: Kubernetes starts one pod, and once KEDA scales this
+  # Deployment, Argo CD doesn't set the count back.
+  selector:
+    matchLabels:
+      {{- include "qna-board.selectorLabels" (list . "backend") | nindent 6 }}
+  template:
+    metadata:
+      # Selector labels only: a label that names the chart's version would
+      # restart the pods on every chart change.
+      labels:
+        {{- include "qna-board.selectorLabels" (list . "backend") | nindent 8 }}
+    spec:
+      containers:
+        - name: backend
+          image: {{ .Values.imageRegistry }}/qna-board-backend:{{ .Chart.AppVersion }}
+          env:
+            # Shown on the page, so the audience sees which environment
+            # answered.
+            - name: APP_ENV
+              value: {{ required "environment is set by the ApplicationSet in platform/dev-envs" .Values.environment | quote }}
+            - name: IMAGE_TAG
+              value: {{ .Chart.AppVersion | quote }}
+            # CloudNativePG writes this Secret for the database's owner.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: qna-board-db-app
+                  key: uri
+          ports:
+            - name: http
+              containerPort: 8080
+          # Ready only while Postgres answers, checked every second, so the
+          # backend gets traffic as soon as the database is up.
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+            periodSeconds: 1
+          # Doesn't check Postgres: restarting the backend wouldn't bring
+          # the database up any sooner.
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qna-board-backend
+  labels:
+    {{- include "qna-board.labels" (list . "backend") | nindent 4 }}
+spec:
+  selector:
+    {{- include "qna-board.selectorLabels" (list . "backend") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

@@ -1,0 +1,4 @@
+# The ApplicationSet that turns every folder in envs/ into a dev
+# environment. No chart named: this folder is our own chart, which deploys
+# applicationset.yaml as it is, like platform/root.
+namespace: argocd

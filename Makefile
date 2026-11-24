@@ -35,7 +35,7 @@ DOMAIN ?=
 
 # Each cluster gets its own kubeconfig inside the repo (gitignored), so a
 # command meant for kind can't reach EKS, and ~/.kube/config is never changed.
-# Override on the command line: make env CLUSTER=kind NAME=alice
+# Override on the command line: make argocd-ui CLUSTER=kind
 CLUSTER ?= eks
 KUBECONFIG := $(CURDIR)/.kube/$(CLUSTER)
 export KUBECONFIG
@@ -126,9 +126,12 @@ argocd-ui: ## Open the Argo CD UI on http://localhost:8080 and print the admin p
 	@echo "User: admin  Password: $$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
 	kubectl -n argocd port-forward service/argocd-server 8080:80
 
-env: ## Deploy one dev environment: make env NAME=<env>
-	@test -n "$(NAME)" || { echo "usage: make env NAME=<env>" >&2; exit 1; }
-	$(not_implemented)
+# A dev environment is a folder in envs/, which Argo CD deploys once it is
+# pushed (platform/dev-envs). This only writes the folder; no cluster
+# changes. APP picks the chart in apps/<APP>/chart.
+APP ?= qna-board
+env: ## Add a dev environment to envs/: make env NAME=<env> [APP=<app>], then commit and push it
+	platform/dev-envs/new-env.sh "$(NAME)" "$(APP)"
 
 demo-reset: ## Scale every dev environment back to zero, ready for stage
 	$(not_implemented)
@@ -148,6 +151,8 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	$(EKS_TOFU) init -backend=false -input=false >/dev/null
 	$(EKS_TOFU) validate
 	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml))
+	@# The ApplicationSet in platform/dev-envs sets these two values.
+	helm lint --quiet $(dir $(wildcard apps/*/chart/Chart.yaml)) --set environment=lint,host=lint.localhost
 	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)); do \
 	  kubectl kustomize "$$dir" >/dev/null || { echo "kubectl kustomize $$dir failed" >&2; exit 1; }; done
 	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh); do bash -n "$$script" || exit 1; done

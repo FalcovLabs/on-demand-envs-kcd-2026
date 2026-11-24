@@ -1,0 +1,30 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: qna-board
+  labels:
+    {{- include "qna-board.labels" (list . "route") | nindent 4 }}
+spec:
+  # group, kind, weight and the path match are the API server's defaults,
+  # written out because Argo CD would otherwise show the route as out of
+  # sync.
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.gateway.name }}
+      namespace: {{ .Values.gateway.namespace }}
+  hostnames:
+    - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}
+  rules:
+    # Every request goes to the frontend. nginx passes /api on to the
+    # backend, so the backend needs no route of its own.
+    - backendRefs:
+        - group: ""
+          kind: Service
+          name: qna-board-frontend
+          port: 80
+          weight: 1
+      matches:
+        - path:
+            type: PathPrefix
+            value: /

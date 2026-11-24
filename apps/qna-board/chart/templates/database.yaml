@@ -1,0 +1,26 @@
+# The environment's Postgres, run by the operator in platform/cloudnative-pg.
+# No bootstrap section: CloudNativePG creates a database and an owner both
+# named app, and the Secret qna-board-db-app that the backend reads.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: qna-board-db
+  labels:
+    {{- include "qna-board.labels" (list . "database") | nindent 4 }}
+spec:
+  # A dev environment needs no standby.
+  instances: 1
+  imageName: {{ .Values.database.image }}
+  # With a single instance, CloudNativePG's PodDisruptionBudget would block
+  # every drain of the node it runs on, so Karpenter couldn't remove or
+  # replace that node while the database runs.
+  enablePDB: false
+  # Stopping Postgres, for hibernation too, first waits this many seconds
+  # for clients to disconnect, then disconnects them itself. The backend
+  # keeps a connection open, so on kind, CloudNativePG's default made the
+  # database take over 3 minutes to hibernate.
+  smartShutdownTimeout: 0
+  storage:
+    size: {{ .Values.database.storage }}
+  resources:
+    {{- toYaml .Values.database.resources | nindent 4 }}

@@ -24,6 +24,7 @@ platform/             everything Argo CD deploys, one folder per component
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
   gateway/            the Gateway every environment is reached through, and its certificate
+  dev-envs/           the ApplicationSet that turns each folder in envs/ into a dev environment
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
@@ -33,9 +34,12 @@ platform/             everything Argo CD deploys, one folder per component
     cert-manager/     gets the wildcard certificate from Let's Encrypt
     cloudflare/       the Cloudflare API token and the Let's Encrypt issuers
     external-dns/     points *.<domain> at the Gateway's load balancer
-apps/qna-board/       the demo app every dev environment runs: a Q&A board for talks
-  backend/            REST API in Go, which stores the questions in Postgres
-  frontend/           one HTML page served by nginx, which passes /api to the backend
+apps/                 the apps a dev environment can run, one folder each, with a chart/
+  qna-board/          the demo app: a Q&A board for talks
+    backend/          REST API in Go, which stores the questions in Postgres
+    frontend/         one HTML page served by nginx, which passes /api to the backend
+    chart/            one environment of it: frontend, backend, Postgres and the route
+envs/                 one folder per dev environment: the app it runs, and its values
 .github/workflows/    the pull request check that comments with what Argo CD would deploy,
                       and the build of the demo app's images
 Makefile              every command; run make help
@@ -134,7 +138,7 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 ## Everyday work
 
 - Run `make lint` before you push.
-- A pull request that changes `platform/` gets a comment that shows what Argo CD would deploy once it's merged: the manifests of every Application, as a diff against the branch it merges into. It's rendered from Git without a cluster, so changes made by hand in the cluster don't show. To see it before you push:
+- A pull request that changes `platform/`, `envs/` or a chart in `apps/` gets a comment that shows what Argo CD would deploy once it's merged: the manifests of every Application, as a diff against the branch it merges into. It's rendered from Git without a cluster, so changes made by hand in the cluster don't show. To see it before you push:
   ```
   git worktree add /tmp/main origin/main
   platform/root/diff.sh /tmp/main . /tmp/argocd-diff
@@ -145,12 +149,18 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 
 **Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS, `platform/dns/<name>/` if it needs a domain) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
 
+**Add a dev environment:** `make env NAME=alice` writes `envs/alice/`; nothing changes in the cluster yet. Like a folder in `platform/`, it has an `app.yaml`, which says what to deploy (`app: qna-board`, the chart in `apps/qna-board/chart`), and a `values.yaml`, which changes that chart's values for this environment only. `APP=<app>` picks another app. Commit and push the folder: Argo CD then creates the Application `env-alice` in the namespace `env-alice`. The environment answers on `https://alice.<domain>`, or on `alice.localhost` without a domain. On EKS, its pods run on nodes that Karpenter starts.
+
+**Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. Then `make env NAME=<env> APP=<app>`.
+
+**Remove a dev environment** (not tested yet): as for a component, delete `envs/<name>/` and push, then delete the Application `env-<name>` in the Argo CD UI with a cascading propagation policy. Argo CD deletes everything it deployed, the database and its volume included. The empty namespace `env-<name>` stays: Argo CD created it, but doesn't delete it with the Application.
+
 **Publish the demo app's images:** a pull request that changes `apps/qna-board/` builds both images for `linux/amd64` and `linux/arm64`, without pushing them. Once it's merged, push a tag:
 ```
 git tag qna-board-v1.0.0
 git push origin qna-board-v1.0.0
 ```
-The workflow then pushes `ghcr.io/<owner>/qna-board-backend:1.0.0` and `ghcr.io/<owner>/qna-board-frontend:1.0.0`, where `<owner>` is the repository's owner. GitHub makes a new package private: after the first push, set both packages to public in their package settings, so clusters can pull them without credentials.
+The workflow then pushes `ghcr.io/<owner>/qna-board-backend:1.0.0` and `ghcr.io/<owner>/qna-board-frontend:1.0.0`, where `<owner>` is the repository's owner. GitHub makes a new package private: after the first push, set both packages to public in their package settings, so clusters can pull them without credentials. Then set `appVersion` in `apps/qna-board/chart/Chart.yaml` to the new version and push: every environment deploys it.
 
 **Remove a component** (not tested yet):
 
@@ -169,6 +179,8 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
 | Base images of the demo app | the `Dockerfile`s in `apps/qna-board/` |
+| The demo app's images that environments run | `appVersion` in `apps/qna-board/chart/Chart.yaml` |
+| Postgres of the dev environments | `apps/qna-board/chart/values.yaml` |
 
 Argo CD can't read `versions.env`, so the cluster name and the AMI version are written again in `platform/eks/`. `make lint` checks that they still match.
 

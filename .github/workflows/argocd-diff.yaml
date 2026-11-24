@@ -10,6 +10,8 @@ on:
     # in versions.env change together with Argo CD's chart in platform/.
     paths:
       - platform/**
+      - apps/*/chart/**
+      - envs/**
       - .github/workflows/argocd-diff.yaml
 
 permissions:

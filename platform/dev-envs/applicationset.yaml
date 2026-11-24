@@ -1,0 +1,86 @@
+# Creates one Argo CD Application per folder in envs/, as platform/root does
+# for platform/: app.yaml says what to deploy, values.yaml holds its values.
+# envs/alice/app.yaml with "app: qna-board" gives the Application env-alice,
+# which deploys apps/qna-board/chart with envs/alice/values.yaml in the
+# namespace env-alice. The prefix keeps an environment's namespace apart
+# from the platform's, such as keda or argocd.
+#
+# Every chart in apps/ gets two values from here: environment, the folder's
+# name, and host. Like platform/root/applicationset.yaml, it reads the
+# repository, revision and domain from Argo CD's cluster Secret, which make
+# platform writes. The environment answers on alice.<domain>, or
+# alice.localhost on a cluster without a domain. platform/root/diff.sh
+# renders the same Applications: change it together with this file.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: dev-envs
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  # The same two settings as in platform/root/applicationset.yaml, for the
+  # same reason: never delete an Application, and deleting one, by hand or
+  # by accident, leaves its environment running. The README explains how to
+  # remove an environment.
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  generators:
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+          - git:
+              repoURL: '{{ .metadata.annotations.repoURL }}'
+              revision: '{{ .metadata.annotations.revision }}'
+              files:
+                - path: envs/*/app.yaml
+  template:
+    metadata:
+      name: 'env-{{ .path.basename }}'
+    spec:
+      project: default
+      source:
+        repoURL: '{{ .metadata.annotations.repoURL }}'
+        targetRevision: '{{ .metadata.annotations.revision }}'
+        path: 'apps/{{ .app }}/chart'
+        helm:
+          releaseName: '{{ .app }}'
+          # Relative to the chart's folder. .path.path is the folder that
+          # holds app.yaml.
+          valueFiles:
+            - '../../../{{ .path.path }}/values.yaml'
+          parameters:
+            - name: environment
+              value: '{{ .path.basename }}'
+            # index rather than .metadata.annotations.domain, which
+            # missingkey=error would reject on a cluster without a domain.
+            - name: host
+              value: '{{ .path.basename }}.{{ index .metadata.annotations "domain" | default "localhost" }}'
+      destination:
+        server: '{{ .server }}'
+        namespace: 'env-{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        # The Gateway only accepts routes from namespaces with this label,
+        # and make destroy (infra/eks/teardown.sh) finds environments by it.
+        managedNamespaceMetadata:
+          labels:
+            on-demand-dev-envs/environment: '{{ .path.basename }}'
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          # The CRDs of CloudNativePG and the Gateway API come from other
+          # Applications, which may sync later on a new cluster.
+          - SkipDryRunOnMissingResource=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m

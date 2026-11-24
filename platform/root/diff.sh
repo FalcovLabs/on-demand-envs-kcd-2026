@@ -4,10 +4,13 @@
 # (.github/workflows/argocd-diff.yaml) runs it on the commit a pull request
 # merges into and on the merge commit, and posts the result as a comment.
 #
-# It renders every Application the ApplicationSet in this folder creates on
-# EKS with a domain, platform/eks/ and platform/dns/ included, with the
-# commands Argo CD runs: helm template for a chart, kustomize build for a
-# Kustomize folder. Change it together with applicationset.yaml.
+# It renders, with the commands Argo CD runs (helm template for a chart,
+# kustomize build for a Kustomize folder):
+#   - every Application the ApplicationSet in this folder creates on EKS
+#     with a domain, platform/eks/ and platform/dns/ included;
+#   - every dev environment the ApplicationSet in platform/dev-envs creates
+#     from envs/, with the chart in apps/ that its app.yaml names.
+# Change it together with either ApplicationSet.
 #
 # It doesn't read the cluster. Argo CD also passes the API versions the
 # cluster serves to Helm, so a chart that checks for one may render a little
@@ -73,7 +76,7 @@ domain=dev.example.com
 # render <checkout> <dir> writes <dir>/<Application>.yaml for every
 # Application the ApplicationSet creates from <checkout>.
 render() {
-  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param domain_values
+  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param domain_values env
   local -a chart_ref domain_args values_args
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
@@ -131,6 +134,30 @@ render() {
       echo "${dir#"$checkout"/}: app.yaml names no chart, and the folder has no Chart.yaml or kustomization.yaml" >&2
       return 1
     fi
+  done
+
+  # The dev environments: the Application env-<folder> for every
+  # envs/<folder>/app.yaml, from the ApplicationSet in platform/dev-envs.
+  for app in "$checkout"/envs/*/app.yaml; do
+    [[ -f $app ]] || continue
+    dir=$(dirname "$app")
+    env=$(basename "$dir")
+    name=env-$env
+    chart=$(app_value "$app" app)
+    if [[ -e $dest/$name.yaml ]]; then
+      echo "${dir#"$checkout"/}: a folder in platform/ is named $name too, and Application names must be unique" >&2
+      return 1
+    fi
+    # The ApplicationSet would fail for every environment, not only this one.
+    if [[ -z $chart || ! -f $checkout/apps/$chart/chart/Chart.yaml ]]; then
+      echo "${dir#"$checkout"/}: app.yaml must name a folder in apps/ that has a chart/, got '$chart'" >&2
+      return 1
+    fi
+    echo "Rendering ${dir#"$checkout"/}" >&2
+    helm template "$checkout/apps/$chart/chart" \
+      --name-template "$chart" --namespace "$name" --kube-version "$kube_version" \
+      --values "$dir/values.yaml" --set "environment=$env" --set "host=$env.$domain" \
+      >"$dest/$name.yaml"
   done
 }
 
@@ -211,7 +238,7 @@ fi
       echo
     fi
   fi
-  echo "<sub>Rendered from Git as the ApplicationSet in \`platform/root\` would on EKS with the domain \`$domain\`, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
+  echo "<sub>Rendered from Git as the ApplicationSets in \`platform/root\` and \`platform/dev-envs\` would on EKS with the domain \`$domain\`, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
 } >"$out/comment.md"
 
 echo "Wrote $out/comment.md and $out/full.diff" >&2

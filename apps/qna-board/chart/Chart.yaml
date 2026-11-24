@@ -1,0 +1,10 @@
+apiVersion: v2
+name: qna-board
+description: >-
+  One dev environment of the demo app: frontend, backend and Postgres. The
+  ApplicationSet in platform/dev-envs deploys it once per folder in envs/.
+type: application
+version: 0.1.0
+# The version of both images. .github/workflows/qna-board-images.yaml
+# builds them from the Git tag qna-board-v<version>.
+appVersion: "0.1.0"

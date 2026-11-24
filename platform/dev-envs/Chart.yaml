@@ -1,0 +1,8 @@
+apiVersion: v2
+name: dev-envs
+description: >-
+  The ApplicationSet that creates one Argo CD Application per folder in
+  envs/. It is plain YAML in applicationset.yaml; the chart only makes this
+  folder deploy like our other charts.
+type: application
+version: 0.1.0
