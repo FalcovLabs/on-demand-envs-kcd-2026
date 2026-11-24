@@ -1,0 +1,2 @@
+# The app this environment runs: the chart in apps/<app>/chart.
+app: qna-board

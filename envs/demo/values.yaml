@@ -1,0 +1,14 @@
+# Values for this environment's apps/qna-board/chart, read after the chart's
+# own values.yaml.
+
+# The route goes through the KEDA HTTP add-on's interceptor, which holds a
+# request while the environment starts from zero (scale-to-zero.yaml).
+route:
+  backend:
+    name: keda-add-ons-http-interceptor-proxy
+    namespace: keda
+    port: 8080
+  # Longer than the interceptor's readinessTimeout in
+  # platform/keda-add-ons-http/values.yaml, or a request held during a
+  # cold start fails first. make lint checks it.
+  timeout: 150s
