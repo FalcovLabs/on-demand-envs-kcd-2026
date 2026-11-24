@@ -1,0 +1,17 @@
+# Lets this environment's HTTPRoute send requests to the interceptor's
+# Service, in another namespace. One grant per environment, so adding or
+# removing an environment touches nothing that other environments share.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: {{ .Release.Namespace }}
+  namespace: keda
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ .Release.Namespace }}
+  to:
+    - group: ""
+      kind: Service
+      name: keda-add-ons-http-interceptor-proxy

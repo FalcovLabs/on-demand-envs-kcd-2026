@@ -1,0 +1,2 @@
+{{- /* Rendered as is: the ApplicationSet has its own templates, which Argo CD fills in and Helm must leave alone. */ -}}
+{{ .Files.Get "scale-to-zero-applicationset.yaml" }}

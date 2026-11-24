@@ -1,8 +1,9 @@
 apiVersion: v2
 name: dev-envs
 description: >-
-  The ApplicationSet that creates one Argo CD Application per folder in
-  envs/. It is plain YAML in applicationset.yaml; the chart only makes this
-  folder deploy like our other charts.
+  The two ApplicationSets for dev environments: one Application per
+  envs/<env>/app.yaml, and one per envs/<env>/scale-to-zero.yaml. They are
+  plain YAML in this folder; the chart only makes it deploy like our other
+  charts. scale-to-zero/ is the chart the second ApplicationSet deploys.
 type: application
 version: 0.1.0

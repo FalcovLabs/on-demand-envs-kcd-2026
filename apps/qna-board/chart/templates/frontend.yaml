@@ -27,11 +27,14 @@ spec:
           ports:
             - name: http
               containerPort: 80
-          # Checked every second, so a pod that starts from zero gets
-          # traffic as soon as it can serve it.
+          # Ready only once nginx reaches a ready backend, which is ready
+          # only while Postgres answers. The interceptor holds a request
+          # until the frontend is ready, so the first request after a cold
+          # start gets the whole page, with its questions. Checked every
+          # second, so that request waits no longer than it must.
           readinessProbe:
             httpGet:
-              path: /
+              path: /api/ready
               port: http
             periodSeconds: 1
           livenessProbe:

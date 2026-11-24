@@ -8,9 +8,10 @@
 # kustomize build for a Kustomize folder):
 #   - every Application the ApplicationSet in this folder creates on EKS
 #     with a domain, platform/eks/ and platform/dns/ included;
-#   - every dev environment the ApplicationSet in platform/dev-envs creates
-#     from envs/, with the chart in apps/ that its app.yaml names.
-# Change it together with either ApplicationSet.
+#   - every dev environment the ApplicationSets in platform/dev-envs create
+#     from envs/: the chart in apps/ that its app.yaml names, and, with a
+#     scale-to-zero.yaml, its KEDA resources.
+# Change it together with any of these ApplicationSets.
 #
 # It doesn't read the cluster. Argo CD also passes the API versions the
 # cluster serves to Helm, so a chart that checks for one may render a little
@@ -157,6 +158,25 @@ render() {
     helm template "$checkout/apps/$chart/chart" \
       --name-template "$chart" --namespace "$name" --kube-version "$kube_version" \
       --values "$dir/values.yaml" --set "environment=$env" --set "host=$env.$domain" \
+      >"$dest/$name.yaml"
+  done
+
+  # Their KEDA resources: the Application env-<folder>-scale-to-zero for
+  # every envs/<folder>/scale-to-zero.yaml, from the second ApplicationSet
+  # in platform/dev-envs.
+  for app in "$checkout"/envs/*/scale-to-zero.yaml; do
+    [[ -f $app ]] || continue
+    dir=$(dirname "$app")
+    env=$(basename "$dir")
+    name=env-$env-scale-to-zero
+    if [[ -e $dest/$name.yaml ]]; then
+      echo "${dir#"$checkout"/}: another Application is named $name too, and Application names must be unique" >&2
+      return 1
+    fi
+    echo "Rendering ${dir#"$checkout"/}/scale-to-zero.yaml" >&2
+    helm template "$checkout/platform/dev-envs/scale-to-zero" \
+      --name-template scale-to-zero --namespace "env-$env" --kube-version "$kube_version" \
+      --values "$app" --set "host=$env.$domain" \
       >"$dest/$name.yaml"
   done
 }

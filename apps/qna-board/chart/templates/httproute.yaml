@@ -16,15 +16,23 @@ spec:
   hostnames:
     - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}
   rules:
-    # Every request goes to the frontend. nginx passes /api on to the
+    # Every request goes to route.backend: the frontend, or the interceptor,
+    # which passes it on to the frontend. nginx passes /api on to the
     # backend, so the backend needs no route of its own.
     - backendRefs:
         - group: ""
           kind: Service
-          name: qna-board-frontend
-          port: 80
+          name: {{ .Values.route.backend.name }}
+          {{- with .Values.route.backend.namespace }}
+          namespace: {{ . }}
+          {{- end }}
+          port: {{ .Values.route.backend.port }}
           weight: 1
       matches:
         - path:
             type: PathPrefix
             value: /
+      {{- with .Values.route.timeout }}
+      timeouts:
+        request: {{ . }}
+      {{- end }}

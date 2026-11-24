@@ -24,7 +24,8 @@ platform/             everything Argo CD deploys, one folder per component
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
   gateway/            the Gateway every environment is reached through, and its certificate
-  dev-envs/           the ApplicationSet that turns each folder in envs/ into a dev environment
+  dev-envs/           the ApplicationSets that turn each folder in envs/ into a dev environment,
+                      and scale-to-zero/, the KEDA resources that start and stop one
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
@@ -39,7 +40,9 @@ apps/                 the apps a dev environment can run, one folder each, with 
     backend/          REST API in Go, which stores the questions in Postgres
     frontend/         one HTML page served by nginx, which passes /api to the backend
     chart/            one environment of it: frontend, backend, Postgres and the route
-envs/                 one folder per dev environment: the app it runs, and its values
+    scale-to-zero.yaml  which Service and Deployments scale to zero, for make env
+envs/                 one folder per dev environment: the app it runs, its values, and
+                      scale-to-zero.yaml if it scales to zero
 .github/workflows/    the pull request check that comments with what Argo CD would deploy,
                       and the build of the demo app's images
 Makefile              every command; run make help
@@ -149,11 +152,13 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 
 **Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS, `platform/dns/<name>/` if it needs a domain) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
 
-**Add a dev environment:** `make env NAME=alice` writes `envs/alice/`; nothing changes in the cluster yet. Like a folder in `platform/`, it has an `app.yaml`, which says what to deploy (`app: qna-board`, the chart in `apps/qna-board/chart`), and a `values.yaml`, which changes that chart's values for this environment only. `APP=<app>` picks another app. Commit and push the folder: Argo CD then creates the Application `env-alice` in the namespace `env-alice`. The environment answers on `https://alice.<domain>`, or on `alice.localhost` without a domain. On EKS, its pods run on nodes that Karpenter starts.
+**Add a dev environment:** `make env NAME=alice` writes `envs/alice/`; nothing changes in the cluster yet. Like a folder in `platform/`, it has an `app.yaml`, which says what to deploy (`app: qna-board`, the chart in `apps/qna-board/chart`), and a `values.yaml`, which changes that chart's values for this environment only. `APP=<app>` picks another app. Commit and push the folder: Argo CD then creates the Application `env-alice` in the namespace `env-alice`. The environment answers on `https://alice.<domain>`, or on `alice.localhost` without a domain. On EKS, its pods run on nodes that Karpenter starts. If the app has an `apps/<app>/scale-to-zero.yaml`, as qna-board does, the environment also scales to zero.
 
-**Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. Then `make env NAME=<env> APP=<app>`.
+**How an environment scales to zero:** its folder has a `scale-to-zero.yaml`, which names the Service that receives its requests and the Deployments that start and stop with them. A second ApplicationSet turns it into the Application `env-alice-scale-to-zero`, from `platform/dev-envs/scale-to-zero`: an `InterceptorRoute` for the environment's host, a `ScaledObject` per Deployment, and a `ReferenceGrant` in `keda`. The `route` in the environment's `values.yaml` sends its requests through the KEDA HTTP add-on's interceptor, which holds each one while the environment starts. These resources stay out of the app's chart, so the app knows nothing about KEDA. For now, Postgres keeps running when the pods stop: hibernating it comes next. To keep an environment running all the time, delete its `scale-to-zero.yaml` and the `route` in its `values.yaml`, push, then delete the Application `env-<name>-scale-to-zero` in the Argo CD UI with a cascading propagation policy: the Deployments get their pod back.
 
-**Remove a dev environment** (not tested yet): as for a component, delete `envs/<name>/` and push, then delete the Application `env-<name>` in the Argo CD UI with a cascading propagation policy. Argo CD deletes everything it deployed, the database and its volume included. The empty namespace `env-<name>` stays: Argo CD created it, but doesn't delete it with the Application.
+**Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. Then `make env NAME=<env> APP=<app>`.
+
+**Remove a dev environment** (not tested yet): as for a component, delete `envs/<name>/` and push, then delete the Applications `env-<name>` and, if it scales to zero, `env-<name>-scale-to-zero` in the Argo CD UI with a cascading propagation policy. Argo CD deletes everything it deployed, the database and its volume included. The empty namespace `env-<name>` stays: Argo CD created it, but doesn't delete it with the Application.
 
 **Publish the demo app's images:** a pull request that changes `apps/qna-board/` builds both images for `linux/amd64` and `linux/arm64`, without pushing them. Once it's merged, push a tag:
 ```
@@ -183,6 +188,17 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | Postgres of the dev environments | `apps/qna-board/chart/values.yaml` |
 
 Argo CD can't read `versions.env`, so the cluster name and the AMI version are written again in `platform/eks/`. `make lint` checks that they still match.
+
+## Timings
+
+The scaling timings are set for the talk, so the audience sees an environment stop within a couple of minutes. For real use, take the longer values:
+
+| What | Where | Talk | Real use |
+| --- | --- | --- | --- |
+| How long pods keep running after the last request (KEDA `cooldownPeriod`) | `platform/dev-envs/scale-to-zero/values.yaml` | 60s | 600s |
+| How long an empty node stays before Karpenter removes it (`consolidateAfter`) | `platform/eks/dev-nodepool/nodepool.yaml` | 60s | 5m |
+| How long the interceptor holds a request while an environment starts (`interceptor.readinessTimeout`) | `platform/keda-add-ons-http/values.yaml` | 120s | 120s |
+| The route's request timeout, which must be longer than the interceptor's; `make lint` checks it | each `envs/<env>/values.yaml`, written by `make env` | 150s | 150s |
 
 ## Be careful
 

@@ -1,0 +1,78 @@
+# Creates the Application env-<env>-scale-to-zero for every
+# envs/<env>/scale-to-zero.yaml. It deploys the chart in scale-to-zero/,
+# with that file's values: the KEDA resources that start the environment
+# on its first request and stop it when requests stop.
+#
+# These resources are kept out of the apps' charts on purpose, so an app
+# scales to zero without knowing about KEDA. Later, Kyverno is to generate
+# them from a label on the environment's namespace, and replace this
+# ApplicationSet.
+#
+# The environment's own Application (applicationset.yaml) must also send
+# its HTTPRoute through the interceptor; make env writes that in the
+# environment's values.yaml. platform/root/diff.sh renders the same
+# Applications: change it together with this file.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: dev-envs-scale-to-zero
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  # The same two settings as in platform/root/applicationset.yaml: never
+  # delete an Application, and deleting one leaves its resources running.
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  generators:
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+          - git:
+              repoURL: '{{ .metadata.annotations.repoURL }}'
+              revision: '{{ .metadata.annotations.revision }}'
+              files:
+                - path: envs/*/scale-to-zero.yaml
+  template:
+    metadata:
+      name: 'env-{{ .path.basename }}-scale-to-zero'
+    spec:
+      project: default
+      source:
+        repoURL: '{{ .metadata.annotations.repoURL }}'
+        targetRevision: '{{ .metadata.annotations.revision }}'
+        path: platform/dev-envs/scale-to-zero
+        helm:
+          releaseName: scale-to-zero
+          # Relative to the chart's folder. .path.path is the folder that
+          # holds scale-to-zero.yaml.
+          valueFiles:
+            - '../../../{{ .path.path }}/scale-to-zero.yaml'
+          parameters:
+            # The same host as the environment's own Application.
+            - name: host
+              value: '{{ .path.basename }}.{{ index .metadata.annotations "domain" | default "localhost" }}'
+      destination:
+        server: '{{ .server }}'
+        namespace: 'env-{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        # No CreateNamespace: the environment's own Application creates the
+        # namespace with its label. Until then, this one retries.
+        syncOptions:
+          - ServerSideApply=true
+          # The CRDs of KEDA, its HTTP add-on and the Gateway API come from
+          # other Applications, which may sync later on a new cluster.
+          - SkipDryRunOnMissingResource=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m

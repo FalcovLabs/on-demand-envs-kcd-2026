@@ -1,0 +1,36 @@
+{{- /*
+One ScaledObject per Deployment, all on the same trigger: the requests the
+interceptor counts for the InterceptorRoute. So every Deployment starts on
+the first request, together, rather than one after another.
+*/ -}}
+{{- if not .Values.deployments }}
+{{- fail "deployments is set in envs/<env>/scale-to-zero.yaml" }}
+{{- end }}
+{{- range .Values.deployments }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ . }}
+  annotations:
+    # After the InterceptorRoute: until it exists, the scaler can't give
+    # KEDA its metric, and the Deployment never starts from zero.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  scaleTargetRef:
+    name: {{ . }}
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  cooldownPeriod: {{ $.Values.cooldownPeriod }}
+  # The same as the ScaledObjects the add-on creates itself.
+  pollingInterval: 15
+  advanced:
+    # Deleting this ScaledObject gives the Deployment its pod back instead
+    # of leaving it at zero.
+    restoreToOriginalReplicaCount: true
+  triggers:
+    - type: external-push
+      metadata:
+        scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+        interceptorRoute: {{ $.Values.service }}
+{{- end }}

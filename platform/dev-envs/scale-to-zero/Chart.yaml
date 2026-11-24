@@ -1,0 +1,9 @@
+apiVersion: v2
+name: scale-to-zero
+description: >-
+  The KEDA resources that make one dev environment scale to zero. The
+  ApplicationSet in ../scale-to-zero-applicationset.yaml deploys it once
+  per envs/<env>/scale-to-zero.yaml. Kept out of the apps' charts, so an
+  app scales to zero without knowing about KEDA.
+type: application
+version: 0.1.0

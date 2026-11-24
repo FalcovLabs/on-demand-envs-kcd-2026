@@ -1,0 +1,18 @@
+# Values for the scale-to-zero chart. The ApplicationSet sets host;
+# envs/<env>/scale-to-zero.yaml sets service, port and deployments.
+
+# The host name the environment answers on, the same as its app's
+# HTTPRoute.
+host: ""
+
+# The Service that receives the environment's requests, and its port.
+service: ""
+port: 0
+
+# The Deployments that start on the first request and stop together when
+# requests stop.
+deployments: []
+
+# How many seconds a Deployment keeps running after the last request. Set
+# for the talk, so the audience sees the environment stop. Real use: 600.
+cooldownPeriod: 60

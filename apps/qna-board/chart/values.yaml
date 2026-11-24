@@ -14,6 +14,21 @@ gateway:
   name: dev-envs
   namespace: gateway
 
+route:
+  # Where the HTTPRoute sends requests: the frontend Service by default. An
+  # environment that scales to zero sends them to the KEDA HTTP add-on's
+  # interceptor instead, which passes them on to the frontend; make env
+  # writes that in the environment's values.yaml.
+  backend:
+    name: qna-board-frontend
+    # Empty: the environment's own namespace.
+    namespace: ""
+    port: 80
+  # The request timeout. Empty: Envoy's default, 15s. Through the
+  # interceptor, a request waits while the environment starts from zero, so
+  # it needs longer than the interceptor's readinessTimeout.
+  timeout: ""
+
 # Where .github/workflows/qna-board-images.yaml pushes the images. Both are
 # tagged with the chart's appVersion. A fork that builds its own images
 # sets its own registry here.

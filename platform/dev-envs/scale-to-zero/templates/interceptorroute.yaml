@@ -1,0 +1,19 @@
+# Tells the KEDA HTTP add-on's interceptor which Service gets this host's
+# requests. The interceptor holds a request while that Service has no ready
+# pod, and counts requests for the ScaledObjects. Named after the Service.
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: {{ required "service is set in envs/<env>/scale-to-zero.yaml" .Values.service }}
+spec:
+  target:
+    service: {{ .Values.service }}
+    port: {{ required "port is set in envs/<env>/scale-to-zero.yaml" .Values.port }}
+  rules:
+    - hosts:
+        - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}
+  # Requests in progress per pod. Every Deployment runs one pod at most, so
+  # any request starts it, and the value only matters above one pod.
+  scalingMetric:
+    concurrency:
+      targetValue: 100

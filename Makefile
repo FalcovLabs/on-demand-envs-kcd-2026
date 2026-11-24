@@ -153,6 +153,15 @@ lint: ## Check formatting and validate the OpenTofu code, Helm charts, Kustomize
 	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml))
 	@# The ApplicationSet in platform/dev-envs sets these two values.
 	helm lint --quiet $(dir $(wildcard apps/*/chart/Chart.yaml)) --set environment=lint,host=lint.localhost
+	@# host from the ApplicationSet, the rest as in an envs/<env>/scale-to-zero.yaml.
+	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint}
+	@# A route through the interceptor must wait longer than the interceptor
+	@# holds a request during a cold start, or the request fails first.
+	@readiness=$$(sed -n 's/^  readinessTimeout: *\([0-9]*\)s$$/\1/p' platform/keda-add-ons-http/values.yaml); \
+	  for f in $(wildcard envs/*/values.yaml); do \
+	    t=$$(sed -n 's/^  timeout: *\([0-9]*\)s$$/\1/p' "$$f"); \
+	    [ -z "$$t" ] || [ "$$t" -gt "$$readiness" ] || { echo "$$f: route timeout $${t}s must be longer than the interceptor's readinessTimeout, $${readiness}s" >&2; exit 1; }; \
+	  done
 	@for dir in $(dir $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)); do \
 	  kubectl kustomize "$$dir" >/dev/null || { echo "kubectl kustomize $$dir failed" >&2; exit 1; }; done
 	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh); do bash -n "$$script" || exit 1; done
