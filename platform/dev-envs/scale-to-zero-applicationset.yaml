@@ -25,6 +25,11 @@ spec:
   syncPolicy:
     applicationsSync: create-update
     preserveResourcesOnDeletion: true
+  # As in platform/root/applicationset.yaml: turning off automated sync on
+  # one Application by hand isn't undone.
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /spec/syncPolicy/automated
   generators:
     - matrix:
         generators:

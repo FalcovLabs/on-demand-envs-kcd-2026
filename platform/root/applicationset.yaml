@@ -23,6 +23,14 @@ spec:
     # Applications get no finalizer that deletes what they deployed, so
     # deleting one, by hand or by accident, leaves its workloads running.
     preserveResourcesOnDeletion: true
+  # Lets someone turn off automated sync on one Application, to try a change
+  # with kubectl first: the ApplicationSet would otherwise turn it back on at
+  # its next update. Only automated: changes to retry and syncOptions in the
+  # template still reach every Application. The flip side: a change to
+  # automated in the template reaches new Applications only.
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /spec/syncPolicy/automated
   generators:
     - matrix:
         generators:

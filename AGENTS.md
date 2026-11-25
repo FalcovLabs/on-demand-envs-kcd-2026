@@ -73,6 +73,7 @@ Argo CD:
 - The Gateway API CRDs have `Prune=false,Delete=false`, because deleting a CRD deletes every Gateway and HTTPRoute.
 - To delete a component, remove its folder from Git first, then delete its Application in the Argo CD UI with a cascading propagation policy. In the other order, the ApplicationSet creates the Application again.
 - The templates in `platform/root/templates/` and `platform/dev-envs/templates/` load their ApplicationSet with `.Files.Get`. Otherwise Helm would try to fill in the ApplicationSet's own Go templates.
+- Every ApplicationSet has `ignoreApplicationDifferences` on `/spec/syncPolicy/automated`, so automated sync turned off by hand on one Application stays off while someone tries a change with kubectl. A change to `automated` in a template therefore reaches new Applications only. `make lint` checks every ApplicationSet.
 - Every Application uses `ServerSideApply`, `SkipDryRunOnMissingResource` and retries. Some CRDs are too large for client-side apply, and `dev-nodepool` uses CRDs from the `karpenter` Application, which may sync later.
 
 ## Order and timing constraints

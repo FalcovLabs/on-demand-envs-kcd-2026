@@ -154,6 +154,11 @@ Every member of the team gets full access to Argo CD, like the admin account. An
   The comment is then in `/tmp/argocd-diff/comment.md`, the whole diff in `full.diff`.
 - After a push, Argo CD applies the change within about 3 minutes.
 - To try a branch on the cluster: push it, then run `make platform` while it's checked out. After the merge: `git switch main`, `git pull`, `make platform`.
+- To try a change with kubectl before you push it, first turn off automated sync on the Application that deploys it, in the Argo CD UI or with:
+  ```
+  kubectl -n argocd patch application <name> --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
+  ```
+  The ApplicationSets leave that setting as you set it (`ignoreApplicationDifferences`), so it stays off. Argo CD then shows the Application as out of sync, and no longer undoes your change. When you're done, turn automated sync back on in the UI: Argo CD puts back what Git says. Argo CD deploys itself (the Application `argocd`) too: while its automated sync is on, it undoes a change to its own components, such as scaling the ApplicationSet controller down.
 
 **Add a component:** create `platform/<name>/` (or `platform/eks/<name>/` if it only works on EKS, `platform/dns/<name>/` if it needs a domain) with an `app.yaml` and a `values.yaml`, pin the chart version, and push. The Application appears by itself.
 

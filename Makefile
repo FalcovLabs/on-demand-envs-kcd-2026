@@ -196,6 +196,11 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
 	  grep -qE '^ +applicationsSync: create-update$$' "$$f" && grep -qE '^ +preserveResourcesOnDeletion: true$$' "$$f" || \
 	  { echo "$$f: needs applicationsSync: create-update and preserveResourcesOnDeletion: true" >&2; exit 1; }; done
+	@# Without this, an ApplicationSet turns automated sync back on when
+	@# someone turns it off by hand to try a change.
+	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
+	  grep -qE '^ +- /spec/syncPolicy/automated$$' "$$f" || \
+	  { echo "$$f: needs ignoreApplicationDifferences on /spec/syncPolicy/automated" >&2; exit 1; }; done
 	@# Each dev environment as Argo CD renders it. With a replicas field,
 	@# self-heal would undo the count KEDA sets. CNPG rejects 0 instances:
 	@# Postgres scales to zero by hibernation instead.
