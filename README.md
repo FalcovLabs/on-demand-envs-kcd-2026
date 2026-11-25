@@ -23,6 +23,7 @@ platform/             everything Argo CD deploys, one folder per component
   keda/               scales dev environments down to zero and back up
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
+  kyverno/            policy engine
   gateway/            the Gateway every environment is reached through, and its certificate
   dev-envs/           the ApplicationSets that turn each folder in envs/ into a dev environment,
                       and scale-to-zero/, the KEDA resources that start and stop one
@@ -183,7 +184,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | What | Where |
 | --- | --- |
 | OpenTofu, Kubernetes, EKS add-ons, node AMI | `versions.env` |
-| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, External Secrets, cert-manager, ExternalDNS) | `app.yaml` of their folder |
+| Charts Argo CD deploys (Argo CD, Cilium, Karpenter, KEDA, the KEDA HTTP add-on, CloudNativePG, Kyverno, External Secrets, cert-manager, ExternalDNS) | `app.yaml` of their folder |
 | Helm and kustomize for the pull request diff (the versions Argo CD bundles) | `versions.env` |
 | Gateway API | the release URL in `platform/gateway-api/kustomization.yaml` |
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |

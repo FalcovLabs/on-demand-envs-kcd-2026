@@ -1,0 +1,9 @@
+# Kyverno, a policy engine. It is here to hibernate each dev environment's
+# Postgres: a policy sees KEDA scale the environment's Deployments, and sets
+# the cnpg.io/hibernation annotation on its Cluster to match.
+chart: kyverno
+chartRepo: https://kyverno.github.io/kyverno
+# Kyverno 1.20 supports Kubernetes 1.34 to 1.37.
+chartVersion: 3.10.0
+# The namespace Kyverno's docs use.
+namespace: kyverno
