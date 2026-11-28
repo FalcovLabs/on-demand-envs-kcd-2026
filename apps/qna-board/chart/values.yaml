@@ -35,6 +35,10 @@ route:
 imageRegistry: ghcr.io/falcovlabs
 
 frontend:
+  # Seconds an init container waits before the frontend starts, to make a
+  # start slower on purpose, for example to see the waiting page. 0 adds
+  # nothing.
+  startupDelaySeconds: 0
   resources:
     requests:
       cpu: 25m

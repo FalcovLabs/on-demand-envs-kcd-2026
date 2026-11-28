@@ -183,6 +183,54 @@ curl --retry 30 https://<env>.<domain>/api/questions
 
 curl retries on a 503, and waits as long as `Retry-After` says.
 
+## Simulating a slower start
+
+When a node already has room, an environment starts in a few seconds, and the page is gone before anyone can look at it. The qna-board chart can make every start slower on purpose, to show what a start that waits for a node looks like.
+
+`frontend.startupDelaySeconds` adds an init container to the frontend's pod that runs `sleep` for that many seconds. The frontend container starts only after it, so the frontend isn't ready, and the interceptor keeps serving the page, for at least that long:
+
+```mermaid
+gantt
+  title Start with startupDelaySeconds 60, on a node with room
+  dateFormat ss
+  axisFormat %Ss
+  section Backend
+    start, connect to Postgres :b, 00, 5s
+  section Frontend pod
+    init container sleep 60 :i, 00, 60s
+    nginx starts, ready probe passes :f, after i, 3s
+  section Visitor
+    waiting page :w, 00, 63s
+    app :after w, 5s
+```
+
+It is 0 by default, which adds nothing. Set it in an environment's `values.yaml`:
+
+```yaml
+frontend:
+  startupDelaySeconds: 60
+```
+
+`envs/demo` sets 0. Set 60 there to see the page on every start: it is about as long as a start that needs a new node. The init container uses the frontend's own image, so it adds no image to pull, and requests 1m of CPU and 8Mi of memory.
+
+The delay runs at the same time as the rest of the start, not after it. On a start that needs a new node and wakes Postgres, the backend alone took 91s, so a 60s delay added about 34s there: the app was ready after 125s, past `waitingPage.slowAfterSeconds` (120s).
+
+To try another value without pushing, turn off automated sync on `env-<name>` (see the README), render the Deployment, and apply it:
+
+```
+helm template qna-board apps/qna-board/chart -n env-<name> -f envs/<name>/values.yaml \
+  --set environment=<name>,host=<name>.<domain> --set frontend.startupDelaySeconds=90 \
+  --show-only templates/frontend.yaml > /tmp/frontend.yaml
+```
+
+The file holds the Deployment and the Service. Apply both under Argo CD's field manager, so Argo CD takes the fields back when automated sync is on again:
+
+```
+kubectl apply -n env-<name> --server-side --field-manager=argocd-controller --force-conflicts -f /tmp/frontend.yaml
+```
+
+The Deployment has no `replicas` field, so the count KEDA sets stays.
+
 ## Measured
 
 On EKS, on 25 November 2026:

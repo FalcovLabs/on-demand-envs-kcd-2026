@@ -17,6 +17,23 @@ spec:
       labels:
         {{- include "qna-board.selectorLabels" (list . "frontend") | nindent 8 }}
     spec:
+      {{- with .Values.frontend.startupDelaySeconds }}
+      # Makes every start slower on purpose, to show what a start that waits
+      # for a new node looks like: the pod isn't ready until it ends, so the
+      # waiting page stays up that long. Off by default.
+      initContainers:
+        - name: startup-delay
+          # The frontend's own image, already pulled for the container below.
+          image: {{ $.Values.imageRegistry }}/qna-board-frontend:{{ $.Chart.AppVersion }}
+          command: ["sleep", {{ . | int | toString | quote }}]
+          resources:
+            requests:
+              cpu: 1m
+              memory: 8Mi
+            limits:
+              cpu: 10m
+              memory: 16Mi
+      {{- end }}
       containers:
         - name: frontend
           image: {{ .Values.imageRegistry }}/qna-board-frontend:{{ .Chart.AppVersion }}

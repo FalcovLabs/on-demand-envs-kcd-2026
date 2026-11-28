@@ -12,3 +12,9 @@ route:
   # platform/keda-add-ons-http/values.yaml, or a request held during a
   # cold start fails first. make lint checks it.
   timeout: 150s
+
+# Seconds each start waits on purpose, so the waiting page stays up long
+# enough to see, even when a node already has room. 60 is about as long as
+# a start that needs a new node. 0 starts as fast as the environment allows.
+frontend:
+  startupDelaySeconds: 0
