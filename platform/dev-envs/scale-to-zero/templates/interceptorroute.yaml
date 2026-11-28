@@ -1,6 +1,6 @@
 # Tells the KEDA HTTP add-on's interceptor which Service gets this host's
-# requests. The interceptor holds a request while that Service has no ready
-# pod, and counts requests for the ScaledObjects. Named after the Service.
+# requests, and counts requests for the ScaledObjects. Named after the
+# Service.
 apiVersion: http.keda.sh/v1beta1
 kind: InterceptorRoute
 metadata:
@@ -12,8 +12,41 @@ spec:
   rules:
     - hosts:
         - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}
-  # Requests in progress per pod. Every Deployment runs one pod at most, so
-  # any request starts it, and the value only matters above one pod.
+  # While the Service has no ready pod, the interceptor answers every request
+  # at once with the waiting page (waiting-page.yaml), instead of holding it.
+  # The page checks the same address every few seconds and reloads once the
+  # app answers. The request is still counted, so it starts the environment.
+  coldStart:
+    # The API server's default, written out because Argo CD would otherwise
+    # show the route as out of sync. It only applies with maxPendingRequests,
+    # which isn't set.
+    overflow: Reject
+    placeholder:
+      response:
+        # Clients other than browsers, such as curl or a CI job, see that the
+        # app isn't ready yet and when to try again.
+        statusCode: 503
+        headers:
+          Content-Type: text/html; charset=utf-8
+          Cache-Control: no-store
+          Retry-After: "5"
+          # The page reloads once a response comes back without this header.
+          X-Environment-Waking: "true"
+        bodyFromConfigMap:
+          name: waiting-page
+          # Without a key, the interceptor would look for one named after the
+          # request's path, and /api/questions would get an empty page.
+          key: index.html
   scalingMetric:
+    # Requests in progress per pod. Every Deployment runs one pod at most, so
+    # any request starts it, and the value only matters above one pod.
     concurrency:
       targetValue: 100
+    # Requests counted over requestRateWindow. The waiting page answers in
+    # about a millisecond, too fast to show in the requests in progress,
+    # which the scaler only samples twice a second. This count still sees it.
+    requestRate:
+      targetValue: 100
+      window: {{ .Values.requestRateWindow }}
+      # The API server's default, written out for Argo CD as above.
+      granularity: 1s

@@ -42,6 +42,7 @@ apps/                 the apps a dev environment can run, one folder each, with 
     frontend/         one HTML page served by nginx, which passes /api to the backend
     chart/            one environment of it: frontend, backend, Postgres and the route
     scale-to-zero.yaml  which Service and Deployments scale to zero, for make env
+docs/                 how some parts work in more detail, such as the waiting page
 envs/                 one folder per dev environment: the app it runs, its values, and
                       scale-to-zero.yaml if it scales to zero
 .github/workflows/    the pull request check that comments with what Argo CD would deploy,
@@ -164,7 +165,7 @@ Every member of the team gets full access to Argo CD, like the admin account. An
 
 **Add a dev environment:** `make env NAME=alice` writes `envs/alice/`; nothing changes in the cluster yet. Like a folder in `platform/`, it has an `app.yaml`, which says what to deploy (`app: qna-board`, the chart in `apps/qna-board/chart`), and a `values.yaml`, which changes that chart's values for this environment only. `APP=<app>` picks another app. Commit and push the folder: Argo CD then creates the Application `env-alice` in the namespace `env-alice`. The environment answers on `https://alice.<domain>`, or on `alice.localhost` without a domain. On EKS, its pods run on nodes that Karpenter starts. If the app has an `apps/<app>/scale-to-zero.yaml`, as qna-board does, the environment also scales to zero.
 
-**How an environment scales to zero:** its folder has a `scale-to-zero.yaml`, which names the Service that receives its requests and the Deployments that start and stop with them. A second ApplicationSet turns it into the Application `env-alice-scale-to-zero`, from `platform/dev-envs/scale-to-zero`: an `InterceptorRoute` for the environment's host, a `ScaledObject` per Deployment, and a `ReferenceGrant` in `keda`. The `route` in the environment's `values.yaml` sends its requests through the KEDA HTTP add-on's interceptor, which holds each one while the environment starts. These resources stay out of the app's chart, so the app knows nothing about KEDA. For now, Postgres keeps running when the pods stop: hibernating it comes next. To keep an environment running all the time, delete its `scale-to-zero.yaml` and the `route` in its `values.yaml`, push, then delete the Application `env-<name>-scale-to-zero` in the Argo CD UI with a cascading propagation policy: the Deployments get their pod back.
+**How an environment scales to zero:** its folder has a `scale-to-zero.yaml`, which names the Service that receives its requests and the Deployments that start and stop with them. A second ApplicationSet turns it into the Application `env-alice-scale-to-zero`, from `platform/dev-envs/scale-to-zero`: an `InterceptorRoute` for the environment's host, a `ScaledObject` per Deployment, and a `ReferenceGrant` in `keda`. The `route` in the environment's `values.yaml` sends its requests through the KEDA HTTP add-on's interceptor. While the environment starts, the interceptor answers each request at once with a waiting page (`platform/dev-envs/scale-to-zero/files/waiting-page.html`), which opens the app as soon as the frontend is ready ([docs/waiting_page.md](docs/waiting_page.md)). Clients other than browsers, such as curl, get a 503 with a `Retry-After` header: `curl --retry 30` waits for the app. These resources stay out of the app's chart, so the app knows nothing about KEDA. For now, Postgres keeps running when the pods stop: hibernating it comes next. To keep an environment running all the time, delete its `scale-to-zero.yaml` and the `route` in its `values.yaml`, push, then delete the Application `env-<name>-scale-to-zero` in the Argo CD UI with a cascading propagation policy: the Deployments get their pod back.
 
 **Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. Then `make env NAME=<env> APP=<app>`.
 
@@ -206,8 +207,9 @@ The scaling timings are set for the talk, so the audience sees an environment st
 | What | Where | Talk | Real use |
 | --- | --- | --- | --- |
 | How long pods keep running after the last request (KEDA `cooldownPeriod`) | `platform/dev-envs/scale-to-zero/values.yaml` | 60s | 600s |
+| How long the interceptor counts requests for KEDA (`requestRateWindow`). Pods stop once a whole window has passed with no request, and `cooldownPeriod` after that | `platform/dev-envs/scale-to-zero/values.yaml` | 1m | 1m |
 | How long an empty node stays before Karpenter removes it (`consolidateAfter`) | `platform/eks/dev-nodepool/nodepool.yaml` | 60s | 5m |
-| How long the interceptor holds a request while an environment starts (`interceptor.readinessTimeout`) | `platform/keda-add-ons-http/values.yaml` | 120s | 120s |
+| How long the interceptor holds a request while an environment starts (`interceptor.readinessTimeout`). Environments with a waiting page get it at once instead | `platform/keda-add-ons-http/values.yaml` | 120s | 120s |
 | The route's request timeout, which must be longer than the interceptor's; `make lint` checks it | each `envs/<env>/values.yaml`, written by `make env` | 150s | 150s |
 
 ## Be careful
@@ -220,3 +222,12 @@ The scaling timings are set for the talk, so the audience sees an environment st
 ## Tear down
 
 `make destroy` deletes the dev environments, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. With a domain, it also waits until ExternalDNS has deleted the `*.<domain>` record. The S3 state bucket and the Cloudflare token in SSM stay. It hasn't been tested end to end yet.
+
+## To do
+
+- **Postgres hibernation.** When the pods stop, the database keeps running, and its pod keeps the Karpenter node running too. The database is to hibernate with the annotation `cnpg.io/hibernation=on` when the environment stops, and wake when it starts.
+- **More on the waiting page.** It doesn't yet say how long the environment was stopped, what that saved, or which step of the start is under way (node, database, backend, frontend). That needs a small component on the system nodes that reads KEDA's `lastActiveTime` and writes a status the page can read without waking the environment (`staticRoutes` on the `InterceptorRoute`). Kubernetes events can't be used: EKS keeps them for about an hour.
+- **`make demo-reset`**, to scale every dev environment back to zero before a demo.
+- **`make local-up`**, to run the platform on a kind cluster, without AWS.
+- **Opt-in with a namespace label.** Kyverno is to create an environment's scale-to-zero resources from a label on its namespace, and replace the ApplicationSet in `platform/dev-envs/scale-to-zero-applicationset.yaml`.
+- **Tests not run yet:** `make destroy` end to end, and removing a component or a dev environment.

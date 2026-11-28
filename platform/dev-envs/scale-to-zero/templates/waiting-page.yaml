@@ -1,0 +1,12 @@
+# The page the interceptor serves while the environment starts from zero
+# (coldStart in interceptorroute.yaml). The interceptor only reads
+# ConfigMaps with this label. The page itself is in files/waiting-page.html.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: waiting-page
+  labels:
+    http.keda.sh/response-body: "true"
+data:
+  index.html: |
+{{ tpl (.Files.Get "files/waiting-page.html") . | indent 4 }}

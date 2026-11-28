@@ -1,0 +1,214 @@
+# The waiting page
+
+A dev environment that scales to zero takes time to start again: a few seconds when a node has room, and one to two minutes when Karpenter must start a node and Postgres must wake up first. Without a waiting page, the browser shows a blank tab for all that time. With it, the visitor sees at once that the environment is starting, and the app opens by itself when it is ready.
+
+The page adds no pod. The KEDA HTTP add-on's interceptor serves it. The interceptor already receives every request to a dev environment and runs on the system nodes, so the page can't keep a Karpenter node running, and costs nothing while nobody visits.
+
+## The parts
+
+```mermaid
+flowchart LR
+  browser["Browser, curl or CI job"] --> nlb["Network Load Balancer"]
+  nlb --> gw["Gateway dev-envs<br/>(Cilium)"]
+  gw -->|"HTTPRoute of env-NAME"| icp
+
+  subgraph keda ["namespace keda, on the system nodes"]
+    icp["Interceptor<br/>2 replicas"]
+    scaler["External scaler"]
+    op["KEDA operator"]
+  end
+
+  subgraph env ["namespace env-NAME, on Karpenter nodes"]
+    cm[("ConfigMap<br/>waiting-page")]
+    ir["InterceptorRoute"]
+    so["ScaledObjects<br/>frontend and backend"]
+    fe["frontend<br/>(nginx)"]
+    be["backend"]
+    db[("Postgres")]
+  end
+
+  icp -. "reads" .-> ir
+  icp -. "no ready pod: serves" .-> cm
+  icp -->|"a pod is ready: passes on"| fe
+  fe -->|"/api"| be --> db
+  icp -. "request counts" .-> scaler -. "active or not" .-> op
+  op -. "0 or 1 replica" .-> so
+  so -.-> fe
+  so -.-> be
+```
+
+The `ConfigMap` and the `InterceptorRoute` are only read by the interceptor. They don't run anything, so the namespace's Karpenter node can still be removed while the environment is at zero.
+
+## How a visit goes
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant I as Interceptor
+  participant K as KEDA
+  participant N as Karpenter
+  participant F as Frontend pod
+
+  B->>I: GET /
+  Note over I: counts the request
+  I-->>B: 503 waiting page, X-Environment-Waking: true
+  I->>K: requests in the last minute > 0
+  K->>F: scale frontend and backend 0 to 1
+  opt no node has room
+    N->>N: start a node (about 50s)
+  end
+  loop every 2s until the app answers
+    B->>I: GET / (from the page's script)
+    I-->>B: 503 waiting page
+  end
+  Note over F: ready once nginx reaches a ready backend,<br/>which is ready once Postgres answers
+  B->>I: GET /
+  I->>F: passes the request on
+  F-->>B: 200, no X-Environment-Waking header
+  Note over B: the page reloads: the visitor has the app
+```
+
+1. The browser asks for `https://<env>.<domain>/`. The `HTTPRoute` sends every request for that host to the interceptor.
+2. The interceptor counts the request. This count is what tells KEDA to start the environment.
+3. It then checks whether the frontend Service has a ready pod.
+   - **No ready pod:** it answers at once with the waiting page, status `503`, and the header `X-Environment-Waking: true`.
+   - **A ready pod:** it passes the request on to the frontend, as for any request.
+4. Every 2 seconds, the page asks for the same address again. Each of these requests is counted too, so the environment keeps starting while someone waits.
+5. Once a response comes back with status 200 and without `X-Environment-Waking`, the response is the app's own, and the page reloads.
+
+The frontend is ready only once nginx reaches a ready backend, and the backend is ready only while Postgres answers. So the page goes away only once the whole environment works, database included.
+
+## What the interceptor decides for each request
+
+```mermaid
+flowchart TD
+  req["Request for env-NAME's host"] --> count["Count it, for the scaler"]
+  count --> ready{"Frontend Service has<br/>a ready pod?"}
+  ready -->|yes| proxy["Pass it on to the frontend"]
+  ready -->|no| page["Answer with the waiting page:<br/>503, Retry-After: 5,<br/>X-Environment-Waking: true"]
+```
+
+This is `coldStart.placeholder` on the `InterceptorRoute` (HTTP add-on 0.16). Without it, the interceptor would hold the request until the frontend is ready, for up to `interceptor.readinessTimeout` (120s), and the browser would show nothing meanwhile.
+
+## The configuration
+
+Everything is in `platform/dev-envs/scale-to-zero/`, the chart that makes an environment scale to zero. The app's chart knows nothing about it, and nothing changes in `envs/` or `apps/`: every environment with a `scale-to-zero.yaml` gets the page.
+
+| File | What it holds |
+| --- | --- |
+| `templates/interceptorroute.yaml` | The environment's `InterceptorRoute`: where requests go, the waiting page, and the metrics KEDA scales on |
+| `templates/waiting-page.yaml` | The `ConfigMap` `waiting-page`, which holds the page |
+| `files/waiting-page.html` | The page: HTML, CSS and a short script, with no external files |
+| `values.yaml` | `requestRateWindow`, `cooldownPeriod` and `waitingPage.slowAfterSeconds` |
+
+The `InterceptorRoute` for `envs/demo`, as Argo CD renders it:
+
+```yaml
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: qna-board-frontend          # the Service from envs/demo/scale-to-zero.yaml
+spec:
+  target:
+    service: qna-board-frontend
+    port: 80
+  rules:
+    - hosts:
+        - demo.<domain>             # set by the ApplicationSet
+  coldStart:
+    overflow: Reject                # the API server's default, written out for Argo CD
+    placeholder:
+      response:
+        statusCode: 503
+        headers:
+          Content-Type: text/html; charset=utf-8
+          Cache-Control: no-store
+          Retry-After: "5"
+          X-Environment-Waking: "true"   # the page reloads once a response lacks it
+        bodyFromConfigMap:
+          name: waiting-page
+          key: index.html           # every path gets the page, /api/... included
+  scalingMetric:
+    concurrency:
+      targetValue: 100
+    requestRate:                    # see "Why the request rate" below
+      targetValue: 100
+      window: 1m                    # requestRateWindow
+      granularity: 1s
+```
+
+The `ConfigMap` needs the label `http.keda.sh/response-body: "true"`: the interceptor only reads ConfigMaps with it. Without it, or without the key `index.html`, the interceptor answers with a 500 instead of the page.
+
+| Value | Where | Default | What it does |
+| --- | --- | --- | --- |
+| `requestRateWindow` | `platform/dev-envs/scale-to-zero/values.yaml` | `1m` | How long the interceptor counts requests for KEDA. The environment stays active until a whole window has passed with no request |
+| `cooldownPeriod` | the same file | `60` (talk), `600` (real use) | Seconds the pods keep running once KEDA sees no request |
+| `waitingPage.slowAfterSeconds` | the same file | `120` | After this long, the page says the start is taking longer than usual |
+| `interceptor.readinessTimeout` | `platform/keda-add-ons-http/values.yaml` | `120s` | Only for routes without a waiting page: how long a request is held |
+
+## Why the request rate
+
+The scaler can measure two things for each `InterceptorRoute`. `concurrency` is the number of requests in progress, and the scaler reads it twice a second. `requestRate` is the number of requests over a window.
+
+- A request held until the environment is ready stays in progress for seconds, so `concurrency` alone was enough before the waiting page.
+- The waiting page is answered in about a millisecond, so the scaler would almost never see it in progress, and the environment would never start.
+- `requestRate` counts every request, the ones answered with the page included. KEDA sees the environment as active while either value is above zero.
+
+```mermaid
+timeline
+  title After the last request (talk timings)
+  0s : last request
+  about 70s : the 1-minute window holds no request any more : KEDA marks the environment inactive
+  about 2 min : cooldownPeriod has passed : the pods are back at zero
+```
+
+The cost: an environment now stops about 2 minutes after its last request, instead of about 1 minute.
+
+## What the page shows
+
+- That the environment is waking up, and its name (the first part of the host name).
+- How long the visitor has waited. A reload by hand doesn't reset the count: the page keeps the start time in the browser's session storage.
+- After `waitingPage.slowAfterSeconds`, a message that the start is taking longer than usual, and to contact the platform team if it goes on.
+
+It shows nothing that it can't know: no progress bar, and no promise of when the app will be ready.
+
+## Clients other than browsers
+
+The interceptor treats every request the same, so `curl`, a CI job or an agent also get the waiting page, with status `503` and `Retry-After: 5`, instead of waiting for the app. Ask them to retry:
+
+```
+curl --retry 30 https://<env>.<domain>/api/questions
+```
+
+curl retries on a 503, and waits as long as `Retry-After` says.
+
+## Measured
+
+On EKS, on 25 November 2026:
+
+| Start | First answer (waiting page) | App ready | Back to zero after the last request |
+| --- | --- | --- | --- |
+| A node had room, Postgres running | under 1s | 5s | 112s |
+| No node, Postgres hibernated (by hand: hibernation isn't in Git yet) | under 1s | 91s for the backend: 49s for the node, then Postgres and the backend | not measured |
+
+## Changing the page
+
+Edit `files/waiting-page.html` and push. Argo CD updates the `ConfigMap` in every environment, and the interceptor serves the new page without a restart. Helm renders the file with `tpl`, so the page can use values from `values.yaml`. So don't write two opening braces in it, except for a Helm value.
+
+To see the page without a cluster, open the HTML file in a browser. The waiting time and the reload only work when the interceptor serves it.
+
+To try a change on a cluster before pushing it, follow "To try a change with kubectl" in the README. `helm template` writes no namespace, so pass `-n env-<name>` to `kubectl apply`.
+
+## When something goes wrong
+
+| What you see | Why |
+| --- | --- |
+| A 500 instead of the page | The `ConfigMap` is missing, lacks the label `http.keda.sh/response-body: "true"`, or lacks the key `index.html` |
+| The page stays up and the environment never starts | The `InterceptorRoute` has no `requestRate`. Check `kubectl -n env-<name> get scaledobject`: `ACTIVE` should turn `True` after the first request |
+| The environment never goes back to zero | Something still sends requests: an open tab of the app or of the waiting page, a health check, or a CI job |
+| "Taking longer than usual" on every cold start | A start that needs a node and Postgres takes 1.5 to 2 minutes. Raise `waitingPage.slowAfterSeconds` |
+
+## Not done yet
+
+- How long the environment was stopped, what that saved, and which step of the start is under way (node, database, backend, frontend). The page can't read the cluster. A small component on the system nodes would read KEDA's `lastActiveTime` on each `ScaledObject` and write a status that the page reads through `staticRoutes` on the `InterceptorRoute`, which serves it without waking the environment. Kubernetes events can't be used for this: EKS keeps them for about an hour.

@@ -16,3 +16,14 @@ deployments: []
 # How many seconds a Deployment keeps running after the last request. Set
 # for the talk, so the audience sees the environment stop. Real use: 600.
 cooldownPeriod: 60
+
+# The interceptor also counts requests over this window, so a request
+# answered with the waiting page still starts the environment. The
+# environment stops once a whole window has passed with no request, and
+# cooldownPeriod after that. Real use: 1m.
+requestRateWindow: 1m
+
+waitingPage:
+  # After this many seconds, the waiting page says the start is taking
+  # longer than usual. A cold start that needs a new node takes 60-90s.
+  slowAfterSeconds: 120
