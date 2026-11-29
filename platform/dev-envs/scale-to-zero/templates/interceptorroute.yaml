@@ -37,6 +37,22 @@ spec:
           # Without a key, the interceptor would look for one named after the
           # request's path, and /api/questions would get an empty page.
           key: index.html
+  # The environment's last stop, which the waiting page reads, served by the
+  # interceptor itself. Requests here aren't counted, so they don't start
+  # the environment, and they're answered while it is stopped.
+  staticRoutes:
+    - rules:
+        - paths:
+            - value: /_environment/
+      responseMode: Always
+      response:
+        statusCode: 200
+        headers:
+          Content-Type: application/json
+          Cache-Control: no-store
+        bodyFromConfigMap:
+          name: environment-status
+          key: status.json
   scalingMetric:
     # Requests in progress per pod. Every Deployment runs one pod at most, so
     # any request starts it, and the value only matters above one pod.

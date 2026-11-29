@@ -5,7 +5,8 @@
   counted, so checking for the app also keeps the start going. It reloads
   once a response comes back without the X-Environment-Waking header: that
   response is the app's own. Rendered by Helm with tpl, so never write two
-  opening braces in this file except for a Helm value.
+  opening braces in this file except for a Helm value. System fonts only:
+  the page loads nothing from outside the cluster.
 -->
 <html lang="en">
 <head>
@@ -15,60 +16,274 @@
 <title>Waking up</title>
 <style>
   :root {
-    --bg: #f6f7f9; --card: #ffffff; --text: #1d2430; --muted: #5b6575;
-    --accent: #2f6fde; --track: #dfe4ec; --warn-bg: #fff6e0; --warn-text: #6b4a00;
+    --bg: #eef1f4; --surface: #ffffff; --ink: #16202a; --muted: #5a6776;
+    --line: #d9dfe6; --track: #e3e8ee;
+    --accent: #c9671a; --warn-bg: #f7e6d6; --warn-ink: #6b3a0c;
+    --always: #b8473d; --cron: #c99a1e; --demand: #1f7f6e; --demand-soft: #dcefe9;
+    --font-display: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #12151b; --card: #1b2029; --text: #e7eaf0; --muted: #9aa4b5;
-      --accent: #6b9cff; --track: #2c3340; --warn-bg: #3a3017; --warn-text: #f3d48a;
+      --bg: #0f151b; --surface: #17202a; --ink: #e8edf2; --muted: #97a4b3;
+      --line: #273342; --track: #243040;
+      --accent: #f0954a; --warn-bg: #3a2a1c; --warn-ink: #f6c89c;
+      --always: #e07a6f; --cron: #e2bd52; --demand: #4cc3a9; --demand-soft: #173a33;
+      color-scheme: dark;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; display: grid; place-items: center;
-    padding: 16px; background: var(--bg); color: var(--text);
-    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 var(--font-body);
+    padding: 20px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px));
   }
-  main {
-    width: 100%; max-width: 32rem; background: var(--card);
-    border-radius: 12px; padding: 2rem; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 20px; }
+  .card {
+    background: var(--surface); border-radius: 18px; padding: 28px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.04);
   }
-  .spinner {
-    width: 2.5rem; height: 2.5rem; border-radius: 50%;
-    border: 4px solid var(--track); border-top-color: var(--accent);
-    animation: spin 1s linear infinite; margin-bottom: 1.25rem;
-  }
+
+  /* What is happening to this environment */
+  .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px 24px; align-items: start; }
+  .glyph svg { width: 64px; height: 64px; display: block; }
+  .ring { fill: none; stroke: var(--track); stroke-width: 4; }
+  .ring-on { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round;
+    stroke-dasharray: 44 132; transform-origin: 32px 32px; animation: spin 1.4s linear infinite; }
+  .power { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linecap: round; }
+  .ready .ring-on { animation: none; stroke-dasharray: none; stroke: var(--demand); }
+  .ready .power { stroke: var(--demand); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
-  h1 { font-size: 1.4rem; line-height: 1.3; margin: 0 0 0.75rem; }
-  p { margin: 0 0 0.75rem; }
-  .muted { color: var(--muted); font-size: 0.9rem; }
-  .elapsed { font-variant-numeric: tabular-nums; font-weight: 600; }
+  @media (prefers-reduced-motion: reduce) { .ring-on { animation-duration: 6s; } }
+
+  .eyebrow { font: 600 12px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .ready .eyebrow { color: var(--demand); }
+  h1 { font: 650 clamp(24px, 4vw, 32px)/1.15 var(--font-display); margin: 6px 0 8px; text-wrap: balance; overflow-wrap: anywhere; }
+  h1 code { font: inherit; color: var(--accent); }
+  .ready h1 code { color: var(--demand); }
+  .lead { margin: 0; color: var(--muted); max-width: 62ch; }
+  .lead strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .ready .waking, .ready .slow, .started { display: none; }
+  .ready .started { display: inline; }
+
+  .open { display: none; margin-top: 14px; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .ready .open { display: flex; }
+  .open button {
+    font: inherit; font-weight: 650; cursor: pointer; border: 0;
+    background: var(--demand); color: var(--surface); border-radius: 10px; padding: 10px 18px;
+  }
+  .open > span { color: var(--muted); font-size: 13px; }
+
   .slow {
-    display: none; background: var(--warn-bg); color: var(--warn-text);
-    border-radius: 8px; padding: 0.75rem 1rem; margin-top: 1rem; font-size: 0.95rem;
+    display: none; margin: 14px 0 0; background: var(--warn-bg); color: var(--warn-ink);
+    border-radius: 10px; padding: 10px 14px; font-size: 14px;
   }
   .slow.shown { display: block; }
-  code { font-size: 0.9em; }
+  .ready .slow.shown { display: none; }
+
+  .facts { grid-column: 1 / -1; display: none; gap: 12px; border-top: 1px solid var(--line); padding-top: 18px; }
+  .facts.shown { display: grid; }
+  .facts dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+  .facts dt { font-size: 12px; color: var(--muted); letter-spacing: 0.02em; }
+  .facts dd { margin: 2px 0 0; font: 650 22px/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+  .facts dd small { display: block; font: 400 12px/1.4 var(--font-body); color: var(--muted); margin-top: 2px; }
+  .facts-note { font-size: 12px; color: var(--muted); margin: 0; }
+
+  /* The calculator */
+  .calc { display: grid; gap: 22px; }
+  .calc h2 { font: 650 22px/1.2 var(--font-display); margin: 0 0 4px; text-wrap: balance; }
+  .calc header p { margin: 0; color: var(--muted); max-width: 70ch; }
+  .cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 28px; }
+
+  .inputs { display: grid; gap: 16px; align-content: start; margin: 0; }
+  fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 14px; min-width: 0; }
+  legend { font: 600 12px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; padding: 0; }
+  .field { display: grid; gap: 6px; }
+  .field-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .field label, .field .label { font-weight: 550; }
+  output { font-family: var(--font-data); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hint { font-size: 12px; color: var(--muted); }
+
+  input[type="range"] { width: 100%; margin: 0; accent-color: var(--demand); }
+  select {
+    font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; justify-self: start;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { padding: 5px 12px; border-radius: 7px; cursor: pointer; font-size: 14px; color: var(--muted); font-weight: 500; }
+  .seg input:checked + label { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+  .seg input:disabled + label { opacity: 0.45; cursor: not-allowed; }
+  .seg input:focus-visible + label, select:focus-visible, input[type="range"]:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  .results { display: grid; gap: 18px; align-content: start; min-width: 0; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .headline { background: var(--demand-soft); border-radius: 14px; padding: 18px 20px; }
+  .headline .big { font: 700 clamp(30px, 5vw, 42px)/1.05 var(--font-display); color: var(--demand); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .headline.worse .big { color: var(--always); }
+  .headline p { margin: 6px 0 0; }
+
+  .bars { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+  .bar { display: grid; gap: 6px; }
+  .bar-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .bar-name { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .bar-val { font-family: var(--font-data); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bar-track { height: 14px; background: var(--track); border-radius: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 7px; transition: width 0.25s ease; }
+  @media (prefers-reduced-motion: reduce) { .bar-fill { transition: none; } }
+  .bar-note { font-size: 12px; color: var(--muted); }
+  .always { background: var(--always); }
+  .cron { background: var(--cron); }
+  .demand { background: var(--demand); }
+
+  .tradeoff { border-left: 3px solid var(--cron); padding: 2px 0 2px 12px; font-size: 13px; color: var(--muted); margin: 0; }
+  .basis { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; margin: 0; }
+
+  @media (max-width: 760px) {
+    .card { padding: 22px; }
+    .status, .cols, .facts dl { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
-<main>
-  <div class="spinner" aria-hidden="true"></div>
-  <h1>This environment is waking up</h1>
-  <p>Nobody had used <code id="env">it</code> for a while, so it was stopped. Your visit started it again.</p>
-  <p role="status" aria-live="polite">Waiting for <span class="elapsed" id="elapsed">0:00</span>. This page opens the app by itself as soon as it is ready.</p>
-  <p class="muted">Environments start when someone uses them and stop when nobody does, instead of running all day.</p>
-  <p class="slow" id="slow">This is taking longer than usual. A start that needs a new server takes about a minute and a half. If this page is still here in a few minutes, contact the platform team.</p>
-</main>
+<div class="wrap">
+  <section class="card status" id="status">
+    <div class="glyph" aria-hidden="true">
+      <svg viewBox="0 0 64 64">
+        <circle class="ring" cx="32" cy="32" r="28"></circle>
+        <circle class="ring-on" cx="32" cy="32" r="28"></circle>
+        <path class="power" d="M32 19v13"></path>
+        <path class="power" d="M24.5 24.5a11 11 0 1 0 15 0"></path>
+      </svg>
+    </div>
+    <div role="status" aria-live="polite">
+      <div class="eyebrow" id="eyebrow">Starting</div>
+      <h1><code class="env">this environment</code> <span id="state">is waking up</span></h1>
+      <p class="lead">
+        <span class="waking">Nobody had used it for a while, so it was stopped. Your visit started it again. Waiting for <strong id="elapsed">0:00</strong>. The app opens by itself as soon as it is ready.</span>
+        <span class="started">It started in <strong id="took"></strong>.</span>
+      </p>
+      <div class="open">
+        <button type="button" id="open">Open <span class="env">the app</span></button>
+        <span>It didn't open by itself because you were using the calculator.</span>
+      </div>
+      <p class="slow" id="slow">This is taking longer than usual. A start that needs a new server takes about a minute and a half. If this page is still here in a few minutes, contact the platform team.</p>
+    </div>
+    <div class="facts" id="facts">
+      <dl>
+        <div><dt>Stopped for</dt><dd><span id="stopped-for"></span><small>since <span id="stopped-at"></span></small></dd></div>
+        <div><dt>Not reserved meanwhile</dt><dd><span id="held-cpu"></span><small>and <span id="held-mem"></span> of memory</small></dd></div>
+        <div><dt>Saved, about</dt><dd><span id="cost"></span><small>from what its pods request</small></dd></div>
+      </dl>
+      <p class="facts-note" id="facts-note"></p>
+    </div>
+  </section>
+
+  <section class="card calc" id="calc" aria-labelledby="calc-title">
+    <header>
+      <h2 id="calc-title">Always on, on a schedule, or on demand?</h2>
+      <p>What a team's environments would use under each model. Change the inputs to match your team.</p>
+    </header>
+
+    <div class="cols">
+      <form class="inputs" id="inputs" onsubmit="return false">
+        <fieldset>
+          <legend>Your team</legend>
+          <div class="field">
+            <div class="field-head"><label for="envs">Environments</label><output for="envs" id="envs-out"></output></div>
+            <input type="range" id="envs" min="1" max="100" value="20">
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="share">Used on a working day</label><output for="share" id="share-out"></output></div>
+            <input type="range" id="share" min="10" max="100" step="5" value="50">
+            <span class="hint">An environment nobody opens costs nothing on demand, and a full day on a schedule.</span>
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="hours">Hours used per day</label><output for="hours" id="hours-out"></output></div>
+            <input type="range" id="hours" min="0.5" max="12" step="0.5" value="3">
+          </div>
+          <div class="field">
+            <div class="field-head"><label for="sessions">Sessions per day</label><output for="sessions" id="sessions-out"></output></div>
+            <input type="range" id="sessions" min="1" max="8" value="2">
+            <span class="hint" id="tail-hint"></span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>The schedule</legend>
+          <div class="field">
+            <span class="label" id="window-label">Running from</span>
+            <div class="row" role="group" aria-labelledby="window-label">
+              <select id="from" aria-label="Start hour"></select>
+              <span>to</span>
+              <select id="to" aria-label="End hour"></select>
+            </div>
+          </div>
+          <div class="field">
+            <span class="label" id="days-label">Working days</span>
+            <div class="seg" role="radiogroup" aria-labelledby="days-label">
+              <input type="radio" name="days" id="days5" value="5" checked><label for="days5">Mon–Fri</label>
+              <input type="radio" name="days" id="days7" value="7"><label for="days7">Every day</label>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>What to count</legend>
+          <div class="field">
+            <div class="seg" role="radiogroup" aria-label="What to count">
+              <input type="radio" name="basis" id="basis-node" value="node" checked><label for="basis-node">Whole node</label>
+              <input type="radio" name="basis" id="basis-pods" value="pods" disabled><label for="basis-pods">Pod requests</label>
+            </div>
+            <span class="hint" id="basis-hint"></span>
+          </div>
+        </fieldset>
+      </form>
+
+      <div class="results">
+        <div class="toolbar">
+          <div class="seg" role="radiogroup" aria-label="Period">
+            <input type="radio" name="period" id="p-day" value="day"><label for="p-day">Day</label>
+            <input type="radio" name="period" id="p-month" value="month"><label for="p-month">Month</label>
+            <input type="radio" name="period" id="p-year" value="year" checked><label for="p-year">Year</label>
+          </div>
+          <select id="unit" aria-label="Unit"></select>
+        </div>
+
+        <div class="headline" id="headline" aria-live="polite">
+          <div class="big" id="headline-big"></div>
+          <p id="headline-text"></p>
+        </div>
+
+        <ul class="bars" id="bars"></ul>
+
+        <p class="tradeoff">On demand, each start waits: about 5 s when a node has room, up to 90 s when one must start. A schedule never waits inside its hours, and stays off outside them even if someone needs the environment.</p>
+
+        <p class="basis" id="basis-text"></p>
+      </div>
+    </div>
+  </section>
+</div>
 <script>
 (function () {
   var slowAfterMs = {{ .Values.waitingPage.slowAfterSeconds | int }} * 1000;
+  var price = {{ .Values.waitingPage.price | toJson }};
+  var tailMinutes = {{ .Values.waitingPage.calculator.tailMinutes | toJson }};
   var storageKey = "waking-since:" + location.host;
+  var $ = function (id) { return document.getElementById(id); };
 
   // The environment's name is the first label of its host name.
-  document.getElementById("env").textContent = location.hostname.split(".")[0];
+  var env = location.hostname.split(".")[0];
+  if (env) {
+    document.querySelectorAll(".env").forEach(function (e) { e.textContent = env; });
+  }
 
   // Keeps the count going when the visitor reloads this page by hand.
   var since = Date.now();
@@ -78,16 +293,234 @@
     sessionStorage.setItem(storageKey, String(since));
   } catch (e) {}
 
-  var elapsed = document.getElementById("elapsed");
-  var slow = document.getElementById("slow");
+  function clock(ms) {
+    var s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
   function tick() {
     var ms = Date.now() - since;
-    var s = Math.floor(ms / 1000);
-    elapsed.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-    if (ms >= slowAfterMs) slow.classList.add("shown");
+    $("elapsed").textContent = clock(ms);
+    if (ms >= slowAfterMs) $("slow").classList.add("shown");
   }
   tick();
-  setInterval(tick, 1000);
+  var ticking = setInterval(tick, 1000);
+
+  // Kubernetes quantities, such as "25m" CPU or "64Mi" memory.
+  var units = { m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12,
+                Ki: 1024, Mi: 1048576, Gi: 1073741824, Ti: 1099511627776 };
+  function quantity(q) {
+    var m = /^([0-9.]+)([A-Za-z]*)$/.exec(String(q));
+    if (!m) return 0;
+    return Number(m[1]) * (m[2] ? units[m[2]] || 0 : 1);
+  }
+  function sum(list) {
+    return (list || []).reduce(function (a, q) { return a + quantity(q); }, 0);
+  }
+  function duration(ms) {
+    var min = Math.round(ms / 60000);
+    if (min < 60) return min + " min";
+    var h = Math.floor(min / 60);
+    if (h < 48) return h + " h " + (min % 60) + " min";
+    return Math.floor(h / 24) + " days " + (h % 24) + " h";
+  }
+  function round(n) { return Number(n.toPrecision(2)).toString(); }
+  function money(v, currency, digits) {
+    return new Intl.NumberFormat([], digits
+      ? { style: "currency", currency: currency, maximumSignificantDigits: digits }
+      : { style: "currency", currency: currency, maximumFractionDigits: v < 10 ? 2 : 0 }).format(v);
+  }
+
+  // ---- The calculator ----
+
+  // What one environment uses in an hour while it runs. The pods' requests
+  // come from status.json, so they are known only once it has stopped once.
+  var node = price.node;
+  var pods = null;
+  var tailHours = tailMinutes / 60;
+  var weeksPer = { day: 1 / 7, month: 52.1429 / 12, year: 52.1429 };
+  var rates = price.exchangeRates || {};
+
+  var unit = $("unit");
+  function currencyName(code) {
+    try { return new Intl.DisplayNames(["en"], { type: "currency" }).of(code); } catch (e) { return code; }
+  }
+  [price.currency].concat(Object.keys(rates)).forEach(function (code) {
+    unit.add(new Option(currencyName(code), code));
+  });
+  unit.add(new Option("vCPU-hours", "vcpu"));
+  unit.add(new Option("GiB-hours", "gib"));
+  unit.value = price.currency;
+
+  // The currency every amount on the page is shown in: the last one chosen
+  // in the calculator. Prices are in price.currency; the others are
+  // converted at the rate in values.yaml, and the page says so.
+  var currency = price.currency;
+  function convert(amount, code) {
+    return code === price.currency ? amount : amount * (rates[code] || 0);
+  }
+  function rateText(code) {
+    if (code === price.currency) return "";
+    return ", converted at " + rates[code] + " " + code + " per " + price.currency +
+      (price.ratesSource ? " (" + price.ratesSource + ")" : "");
+  }
+
+  var from = $("from"), to = $("to");
+  for (var h = 0; h <= 24; h++) {
+    var t = String(h).padStart(2, "0") + ":00";
+    if (h < 24) from.add(new Option(t, h, false, h === 8));
+    if (h > 0) to.add(new Option(t, h, false, h === 19));
+  }
+  $("tail-hint").textContent = "Each one runs " + tailMinutes +
+    " min after its last request, as an environment set up for real use does.";
+
+  function radio(name) { return document.querySelector('input[name="' + name + '"]:checked').value; }
+
+  function perEnvHour(basis, u) {
+    var r = basis === "pods" && pods ? pods : { vcpu: node.vcpu, gib: node.memoryGiB };
+    if (u === "vcpu") return r.vcpu;
+    if (u === "gib") return r.gib;
+    var amount = r === pods ? r.vcpu * price.perVcpuHour + r.gib * price.perGiBHour : node.perHour;
+    return convert(amount, u);
+  }
+  function fmt(v, u) {
+    if (u === "vcpu" || u === "gib") {
+      return new Intl.NumberFormat([], { maximumFractionDigits: v < 10 ? 1 : 0 }).format(v) +
+        (u === "vcpu" ? " vCPU·h" : " GiB·h");
+    }
+    return money(v, u);
+  }
+
+  function bar(cls, name, value, max, note, u) {
+    var li = document.createElement("li");
+    li.className = "bar";
+    li.innerHTML = '<div class="bar-head"><span class="bar-name"><span class="dot ' + cls + '"></span></span>' +
+      '<span class="bar-val"></span></div><div class="bar-track"><div class="bar-fill ' + cls + '"></div></div>' +
+      '<span class="bar-note"></span>';
+    li.querySelector(".bar-name").append(name);
+    li.querySelector(".bar-val").textContent = fmt(value, u);
+    li.querySelector(".bar-fill").style.width = (max > 0 ? Math.max(0.6, value / max * 100) : 0).toFixed(2) + "%";
+    li.querySelector(".bar-note").textContent = note;
+    return li;
+  }
+
+  function render() {
+    var envs = +$("envs").value, share = +$("share").value / 100;
+    var hours = +$("hours").value, sessions = +$("sessions").value;
+    var days = +radio("days"), basis = radio("basis"), period = radio("period"), u = unit.value;
+    if (u !== "vcpu" && u !== "gib") currency = u;
+    var start = +from.value, end = +to.value;
+    if (end <= start) { end = start + 1; to.value = end; }
+
+    $("envs-out").textContent = envs;
+    $("share-out").textContent = Math.round(share * 100) + "%";
+    $("hours-out").textContent = hours + " h";
+    $("sessions-out").textContent = sessions;
+
+    var span = end - start;
+    var perWeek = {
+      always: 24 * 7,
+      cron: span * days,
+      demand: Math.min(24, hours + sessions * tailHours) * days * share
+    };
+    var k = perEnvHour(basis, u) * weeksPer[period] * envs;
+    var v = { always: perWeek.always * k, cron: perWeek.cron * k, demand: perWeek.demand * k };
+
+    var list = $("bars");
+    list.replaceChildren(
+      bar("always", "Always on", v.always, v.always, "24 h a day, 7 days a week", u),
+      bar("cron", "On a schedule", v.cron, v.always,
+        span + " h a day, " + (days === 5 ? "Monday to Friday" : "every day") + ", whether anyone uses it or not", u),
+      bar("demand", "On demand", v.demand, v.always,
+        "the hours used, plus " + tailMinutes + " min after each session, on " + Math.round(share * 100) + "% of working days", u)
+    );
+
+    var per = { day: "a day", month: "a month", year: "a year" }[period];
+    var vsCron = v.cron - v.demand, vsAlways = v.always - v.demand;
+    $("headline").classList.toggle("worse", vsCron < 0);
+    $("headline-big").textContent = fmt(Math.abs(vsCron), u);
+    $("headline-text").textContent = vsCron >= 0
+      ? "saved " + per + " on demand, compared with a schedule, and " + fmt(vsAlways, u) + " compared with always on."
+      : "more " + per + " on demand than on this schedule: with this much use, a schedule costs less. Still " +
+        fmt(vsAlways, u) + " less than always on.";
+
+    $("basis-hint").textContent = basis === "pods" && pods
+      ? "Only what this environment's pods request: " + round(pods.vcpu) + " vCPU and " +
+        Math.round(pods.gib * 1024) + " MiB. Use it when environments share nodes."
+      : "Each environment has a " + node.vcpu + " vCPU, " + node.memoryGiB +
+        " GiB node to itself, which Karpenter removes when it stops." +
+        (pods ? "" : " Pod requests are known once this environment has stopped once.");
+
+    $("basis-text").textContent = "Estimates, not a bill. Prices: " + price.basis + ", " +
+      money(node.perHour, price.currency, 3) + " an hour" +
+      (basis === "pods" && pods ? ", split into " + money(price.perVcpuHour, price.currency, 3) +
+        " per vCPU-hour and " + money(price.perGiBHour, price.currency, 3) + " per GiB-hour" : "") +
+      rateText(currency) + ". Storage keeps billing in every model. A month is 4.35 weeks, " +
+      "a day is an average day of the week.";
+
+    if (stopCost !== null) {
+      $("cost").textContent = money(convert(stopCost, currency), currency, 2);
+      $("facts-note").textContent = "An estimate at the " + price.basis + rateText(currency) +
+        ". Its storage was still billed.";
+    }
+  }
+
+  // Once the visitor uses the calculator, the page no longer reloads by
+  // itself when the app is ready: it shows a button instead.
+  var touched = false;
+  var stopCost = null;  // in price.currency, once status.json says when it stopped
+  var calc = $("calc");
+  calc.addEventListener("input", function () { touched = true; render(); });
+  calc.addEventListener("change", function () { touched = true; render(); });
+  render();
+
+  // ---- The last stop ----
+
+  // Written by Kyverno when the environment stopped (platform/environment-status).
+  // The interceptor answers this address itself, without counting the request.
+  fetch("/_environment/status.json", { cache: "no-store" })
+    .then(function (res) { return res.ok ? res.json() : null; })
+    .then(function (s) {
+      if (!s || !Array.isArray(s.pods)) return;
+      var vcpu = 0, gib = 0;
+      s.pods.forEach(function (p) {
+        vcpu += (p.pods || 1) * sum(p.cpu);
+        gib += (p.pods || 1) * sum(p.memory) / units.Gi;
+      });
+      if (vcpu > 0 || gib > 0) {
+        pods = { vcpu: vcpu, gib: gib };
+        $("basis-pods").disabled = false;
+        render();
+      }
+
+      var stopped = Date.parse(s.stoppedAt);
+      // A stop less than a minute old, or a clock off by more than the stop
+      // itself: show nothing rather than a wrong figure.
+      if (!stopped || since - stopped < 60000) return;
+      var hoursStopped = (since - stopped) / 3600000;
+      $("stopped-for").textContent = duration(since - stopped);
+      $("stopped-at").textContent =
+        new Date(stopped).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      $("held-cpu").textContent = round(hoursStopped * vcpu) + " vCPU·h";
+      $("held-mem").textContent = round(hoursStopped * gib) + " GiB·h";
+      stopCost = hoursStopped * (vcpu * price.perVcpuHour + gib * price.perGiBHour);
+      render();
+      $("facts").classList.add("shown");
+    })
+    .catch(function () {});
+
+  // ---- Waiting for the app ----
+
+  function ready() {
+    try { sessionStorage.removeItem(storageKey); } catch (e) {}
+    if (!touched) { location.reload(); return; }
+    clearInterval(ticking);
+    $("took").textContent = clock(Date.now() - since);
+    $("eyebrow").textContent = "Ready";
+    $("state").textContent = "is ready";
+    $("status").classList.add("ready");
+    document.title = "Ready";
+  }
+  $("open").addEventListener("click", function () { location.reload(); });
 
   // The interceptor answers with this page, and the header, until the
   // frontend has a ready pod. An error without the header, such as one from
@@ -95,11 +528,7 @@
   function check() {
     fetch(location.href, { cache: "no-store", headers: { Accept: "text/html" } })
       .then(function (res) {
-        if (res.ok && !res.headers.has("X-Environment-Waking")) {
-          try { sessionStorage.removeItem(storageKey); } catch (e) {}
-          location.reload();
-          return;
-        }
+        if (res.ok && !res.headers.has("X-Environment-Waking")) { ready(); return; }
         setTimeout(check, 2000);
       })
       .catch(function () { setTimeout(check, 2000); });

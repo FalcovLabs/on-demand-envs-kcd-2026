@@ -64,6 +64,14 @@ spec:
       destination:
         server: '{{ .server }}'
         namespace: 'env-{{ .path.basename }}'
+      # Kyverno writes the environment's last stop in this ConfigMap
+      # (platform/environment-status). Without this, self-heal would empty
+      # it again.
+      ignoreDifferences:
+        - kind: ConfigMap
+          name: environment-status
+          jsonPointers:
+            - /data
       syncPolicy:
         automated:
           prune: true
@@ -75,6 +83,8 @@ spec:
           # The CRDs of KEDA, its HTTP add-on and the Gateway API come from
           # other Applications, which may sync later on a new cluster.
           - SkipDryRunOnMissingResource=true
+          # A sync also leaves the fields in ignoreDifferences as they are.
+          - RespectIgnoreDifferences=true
         retry:
           limit: 10
           backoff:

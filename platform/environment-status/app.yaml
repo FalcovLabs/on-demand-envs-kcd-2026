@@ -1,0 +1,6 @@
+# Records when each dev environment stopped, and what its pods requested,
+# for the waiting page (platform/dev-envs/scale-to-zero). No chart named:
+# this folder holds plain manifests, listed in kustomization.yaml, which
+# Kyverno (platform/kyverno) runs. Both are cluster-scoped; the namespace is
+# only where Argo CD records the sync.
+namespace: kyverno

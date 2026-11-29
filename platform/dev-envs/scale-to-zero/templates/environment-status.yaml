@@ -1,0 +1,15 @@
+# The environment's last stop: when it stopped, and what its pods
+# requested. Kyverno writes status.json each time the environment stops
+# (platform/environment-status), and the interceptor serves it at
+# /_environment/status.json (staticRoutes in interceptorroute.yaml), for the
+# waiting page. Created empty: the ApplicationSet tells Argo CD to leave
+# data as Kyverno writes it. The interceptor only reads ConfigMaps with
+# this label.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: environment-status
+  labels:
+    http.keda.sh/response-body: "true"
+data:
+  status.json: "{}"

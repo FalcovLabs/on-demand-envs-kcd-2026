@@ -27,3 +27,34 @@ waitingPage:
   # After this many seconds, the waiting page says the start is taking
   # longer than usual. A cold start that needs a new node takes 60-90s.
   slowAfterSeconds: 120
+  # What the page multiplies the stopped pods' requests by, to estimate
+  # what the stop saved. From the on-demand price of a t4g.medium in
+  # eu-central-1 (0.0384 USD an hour, November 2026), the cheapest instance
+  # the dev NodePool allows, split between CPU and memory in the ratio of a
+  # c7g.large and an m7g.large, which differ only in memory. Change them
+  # with the NodePool or the region.
+  price:
+    currency: USD
+    perVcpuHour: 0.0156
+    perGiBHour: 0.00178
+    # Shown under the estimate.
+    basis: on-demand price of a t4g.medium in eu-central-1
+    # The same t4g.medium as a whole: what the calculator counts when each
+    # environment has a node to itself, which Karpenter removes at the stop.
+    node:
+      vcpu: 2
+      memoryGiB: 4
+      perHour: 0.0384
+    # The other currencies the page offers: how many of each one unit of
+    # currency buys. The page converts every amount at this rate and names
+    # it, with ratesSource. Set by hand, because the page loads nothing from
+    # outside the cluster: update it with the prices. 1.1127 USD per euro.
+    exchangeRates:
+      EUR: 0.899
+    ratesSource: ECB reference rate of 11 November 2026
+  calculator:
+    # How long an environment keeps running after its last request, in
+    # minutes: requestRateWindow (1m) plus cooldownPeriod (600s) in real use.
+    # Not this chart's talk timings, which would make on demand look cheaper
+    # than it is.
+    tailMinutes: 11

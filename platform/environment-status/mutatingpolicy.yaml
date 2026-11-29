@@ -1,0 +1,124 @@
+# Writes status.json in a dev environment's ConfigMap environment-status
+# when the environment stops: when it stopped, and what its pods requested.
+# The waiting page reads it while the environment starts again, to say how
+# long it was stopped and what that saved.
+#
+# It has to be written at the stop. KEDA's lastActiveTime, the last time
+# anyone used the environment, changes about a second after a new request,
+# before the waiting page can ask for it.
+#
+# It runs on the same changes as platform/postgres-hibernation: KEDA scaling
+# the environment's Deployments.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: environment-status
+  annotations:
+    # After the ClusterRole: Kyverno rejects a policy whose controller
+    # can't yet read what it needs.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Kyverno's webhook is in the path of every change KEDA makes to a
+  # Deployment. With Ignore, a Kyverno outage only leaves the status as it
+  # was, and environments still start.
+  failurePolicy: Ignore
+  evaluation:
+    # Admission requests are what trigger the policy. It never changes the
+    # request itself, only the ConfigMap, afterwards.
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: on-demand-dev-envs/environment
+          operator: Exists
+    resourceRules:
+      # deployments/scale is how KEDA and kubectl scale change the count.
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "deployments/scale"]
+  variables:
+    - name: namespace
+      expression: request.namespace
+    - name: deployments
+      expression: dyn(resource.List("apps/v1", "deployments", request.namespace).items)
+    # As in platform/postgres-hibernation. A Scale object leaves the count
+    # out when it is 0.
+    - name: running
+      expression: >-
+        request.object.?spec.?replicas.orValue(0) > 0 ||
+        variables.deployments.exists(d, d.spec.?replicas.orValue(1) > 0)
+    # The ScaledObjects' last use, as RFC 3339 times in UTC, which sort as
+    # strings. The frontend's and the backend's are the same, as they scale
+    # on the same trigger.
+    - name: scaledObjects
+      expression: >-
+        dyn(resource.List("keda.sh/v1alpha1", "scaledobjects", request.namespace).items)
+          .filter(s, s.?status.?lastActiveTime.hasValue())
+    - name: lastActive
+      expression: >-
+        variables.scaledObjects.map(s, s.status.lastActiveTime)
+          .filter(t, variables.scaledObjects.all(s, s.status.lastActiveTime <= t))
+    # KEDA scales to zero cooldownPeriod seconds (300 by default) after the
+    # last use. Computed rather than read from a clock, so every change made
+    # while the environment is stopped writes the same value, and is skipped.
+    - name: cooldown
+      expression: >-
+        variables.scaledObjects.map(s, s.spec.?cooldownPeriod.orValue(300))
+          .filter(c, variables.scaledObjects.all(s, s.spec.?cooldownPeriod.orValue(300) <= c))
+    # What each pod requested, as Kubernetes writes it ("25m", "64Mi"). The
+    # page adds it up. Each Deployment runs one pod at most.
+    - name: deploymentPods
+      expression: >-
+        variables.deployments.map(d,
+          '{"name":"' + d.metadata.name + '","pods":1,"cpu":["' +
+          d.spec.template.spec.containers.map(c, c.?resources.?requests.?cpu.orValue("0")).join('","') +
+          '"],"memory":["' +
+          d.spec.template.spec.containers.map(c, c.?resources.?requests.?memory.orValue("0")).join('","') +
+          '"]}')
+    # Postgres counts only where it hibernates (platform/postgres-hibernation
+    # sets the annotation). Otherwise it keeps running while the environment
+    # is stopped, and saves nothing.
+    - name: postgresPods
+      expression: >-
+        dyn(resource.List("postgresql.cnpg.io/v1", "clusters", request.namespace).items)
+          .filter(c, c.metadata.?annotations[?"cnpg.io/hibernation"].hasValue())
+          .map(c,
+            '{"name":"' + c.metadata.name + '","pods":' + string(c.spec.?instances.orValue(1)) +
+            ',"cpu":["' + c.spec.?resources.?requests.?cpu.orValue("0") +
+            '"],"memory":["' + c.spec.?resources.?requests.?memory.orValue("0") + '"]}')
+    - name: status
+      expression: >-
+        variables.lastActive.size() == 0 ? "" :
+        '{"lastActiveAt":"' + variables.lastActive[0] +
+        '","stoppedAt":"' +
+        string(timestamp(variables.lastActive[0]) + duration(string(variables.cooldown[0]) + "s")) +
+        '","pods":[' + (variables.deploymentPods + variables.postgresPods).join(",") + ']}'
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["configmaps"]
+  targetMatchConditions:
+    - name: environment-status
+      expression: >-
+        object.metadata.namespace == variables.namespace &&
+        object.metadata.name == "environment-status"
+    # Only at a stop. A start keeps the last stop, which the page reads.
+    - name: stopped
+      expression: '!variables.running && variables.status != ""'
+    # Skips the write when the status is already right, as it is after
+    # every change made while the environment is stopped.
+    - name: needs-change
+      expression: object.?data[?"status.json"].orValue("") != variables.status
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            data: {"status.json": variables.status}
+          }
