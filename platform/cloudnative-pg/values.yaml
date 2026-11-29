@@ -5,10 +5,11 @@
 config:
   clusterWide: true
 
-# If the operator restarts, running databases keep running; only waking and
-# hibernating wait until it is back. While it is down, its webhooks reject
-# every change to a Cluster, the hibernation annotation included, so the
-# bridge must retry.
+# If the operator restarts, running databases keep running. While it is
+# down, its webhooks reject every change to a Cluster, the hibernation
+# annotation included, and Kyverno, which sets that annotation, stops
+# retrying after a few seconds. An environment that starts or stops then
+# keeps its Postgres as it was until its next start or stop.
 replicaCount: 1
 
 # Like every component that must stay up: tolerate the system nodes' taint

@@ -203,13 +203,16 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	  { echo "$$f: needs ignoreApplicationDifferences on /spec/syncPolicy/automated" >&2; exit 1; }; done
 	@# Each dev environment as Argo CD renders it. With a replicas field,
 	@# self-heal would undo the count KEDA sets. CNPG rejects 0 instances:
-	@# Postgres scales to zero by hibernation instead.
+	@# Postgres scales to zero by hibernation instead, and with the
+	@# hibernation annotation in the chart, self-heal would undo the value
+	@# the policy in platform/postgres-hibernation sets.
 	@set -o pipefail; for dir in $(dir $(wildcard envs/*/app.yaml)); do \
 	  env=$$(basename "$$dir"); app=$$(sed -n 's/^app: *//p' "$${dir}app.yaml"); \
 	  helm template "$$env" "apps/$$app/chart" -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" | \
 	  awk -v env="$$dir" '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
 	    kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
 	    kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
+	    kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
 	    END { exit bad }' || exit 1; \
 	done
 	@DOMAIN='$(DOMAIN)' .githooks/check-private.sh

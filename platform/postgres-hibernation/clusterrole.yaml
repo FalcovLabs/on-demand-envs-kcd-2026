@@ -1,0 +1,13 @@
+# Lets Kyverno's background controller, which applies the policy, read and
+# annotate CloudNativePG Clusters. The label adds these rules to the
+# controller's own ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: postgres-hibernation
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters"]
+    verbs: ["get", "list", "watch", "update", "patch"]

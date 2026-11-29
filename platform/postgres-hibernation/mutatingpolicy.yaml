@@ -1,0 +1,80 @@
+# Sets cnpg.io/hibernation on a dev environment's Postgres Cluster: "on"
+# when none of the environment's Deployments has a pod, "off" otherwise.
+# CloudNativePG then stops Postgres, keeping its volume, or starts it again.
+#
+# It runs whenever a Deployment in an environment changes, and KEDA changes
+# them all at once from the same signal. So Postgres starts together with
+# the frontend and backend, and stops when KEDA stops them, after the
+# ScaledObjects' cooldownPeriod: it needs no timer of its own.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: postgres-hibernation
+  annotations:
+    # After the ClusterRole: Kyverno rejects a policy whose controller
+    # can't yet change its targets.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Kyverno's webhook is in the path of every change KEDA makes to a
+  # Deployment. With Fail, a Kyverno outage would stop environments from
+  # starting. With Ignore, they still start, but Postgres keeps its state
+  # until the next change.
+  failurePolicy: Ignore
+  evaluation:
+    # Admission requests are what trigger the policy. It never changes the
+    # request itself, only the Cluster, afterwards.
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: on-demand-dev-envs/environment
+          operator: Exists
+    resourceRules:
+      # deployments/scale is how KEDA and kubectl scale change the count.
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "deployments/scale"]
+  variables:
+    - name: namespace
+      expression: request.namespace
+    # The count in the change itself, or in any Deployment as the cluster
+    # has it when Kyverno handles the change. The change covers a start
+    # Kyverno handles before the count is saved; the cluster covers changes
+    # handled late or out of order. A Scale object leaves the count out when
+    # it is 0. dyn() because resource.List() has no fixed type, and CEL only
+    # loops over a list, a map or a dynamic value.
+    - name: running
+      expression: >-
+        request.object.?spec.?replicas.orValue(0) > 0 ||
+        dyn(resource.List("apps/v1", "deployments", request.namespace).items)
+          .exists(d, d.spec.?replicas.orValue(1) > 0)
+    - name: hibernation
+      expression: 'variables.running ? "off" : "on"'
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: ["postgresql.cnpg.io"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["clusters"]
+  targetMatchConditions:
+    - name: same-environment
+      expression: object.metadata.namespace == variables.namespace
+    # Skips the write when the annotation is already right, as it is after
+    # most changes.
+    - name: needs-change
+      expression: >-
+        object.metadata.?annotations[?"cnpg.io/hibernation"].orValue("") !=
+        variables.hibernation
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {"cnpg.io/hibernation": variables.hibernation}
+            }
+          }

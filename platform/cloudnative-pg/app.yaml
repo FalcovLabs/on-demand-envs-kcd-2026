@@ -1,6 +1,7 @@
 # CloudNativePG's operator. It creates each dev environment's Postgres from
-# the Cluster resource in envs/, and stops or restarts it when the bridge
-# sets or removes the cnpg.io/hibernation annotation.
+# the Cluster resource in envs/, and stops or restarts it when the policy in
+# platform/postgres-hibernation sets the cnpg.io/hibernation annotation to
+# on or off.
 #
 # The chart marks its CRDs helm.sh/resource-policy: keep, which Argo CD
 # treats as Delete=false. Deleting this Application leaves the CRDs, because

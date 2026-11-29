@@ -24,6 +24,7 @@ platform/             everything Argo CD deploys, one folder per component
   keda-add-ons-http/  holds requests while an environment starts, and tells KEDA about them
   cloudnative-pg/     runs each environment's Postgres, and stops and restarts it
   kyverno/            policy engine
+  postgres-hibernation/ stops and starts each environment's Postgres with its pods
   environment-status/ a Kyverno policy that records when each environment stopped,
                       for the waiting page
   gateway/            the Gateway every environment is reached through, and its certificate
@@ -219,6 +220,7 @@ The scaling timings are set for the talk, so the audience sees an environment st
 - **Cilium is the network of the whole cluster.** Argo CD applies Cilium changes by itself, one node at a time, so review them closely.
 - **Don't touch the `cilium` and `gateway-api-crds` Helm releases.** They describe the first install, not what runs now. Never run `helm upgrade`, `rollback` or `uninstall` on them, and don't delete them.
 - **Keep the two `syncPolicy` settings at the top of `platform/root/applicationset.yaml`.** They stop the ApplicationSet from deleting Applications and their workloads.
+- **An environment can start with its Postgres still hibernated.** If CloudNativePG's operator or Kyverno's admission controller is down at the moment KEDA starts or stops an environment, the hibernation annotation doesn't change, and Kyverno stops retrying after a few seconds. Postgres keeps its state until the next start or stop, so after a missed start, `/api` fails until traffic stops for the cooldown and comes back. To wake it by hand: `kubectl annotate cluster qna-board-db -n env-<name> --overwrite cnpg.io/hibernation=off`.
 - **If Argo CD itself breaks,** it can't repair itself from Git. The top of `platform/argocd/bootstrap.sh` explains how to reinstall it.
 
 ## Tear down

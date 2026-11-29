@@ -1,0 +1,6 @@
+# Hibernates each dev environment's Postgres while the environment is
+# stopped, and wakes it when the environment starts. No chart named: this
+# folder holds plain manifests, listed in kustomization.yaml, which Kyverno
+# (platform/kyverno) runs. Both are cluster-scoped; the namespace is only
+# where Argo CD records the sync.
+namespace: kyverno

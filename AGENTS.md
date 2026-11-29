@@ -33,8 +33,9 @@ Where a tool checks a rule, the rule says which one. When a check fails, fix the
 - Add features to the demo app (`apps/qna-board/`) unless asked. It stays simple on purpose.
 - Run `helm upgrade`, `rollback` or `uninstall` on the `cilium` or `gateway-api-crds` releases, or delete their Helm records. They record OpenTofu's first install, and without them OpenTofu would install both again. `.claude/settings.json` makes Claude Code refuse these commands in their usual forms. That isn't a security boundary, and other agents don't read that file.
 - Remove `applicationsSync: create-update` or `preserveResourcesOnDeletion: true` from an ApplicationSet. On 21 November 2026, without them, an ApplicationSet that briefly generated no Application made Argo CD delete itself, Cilium and Karpenter. `make lint` checks every ApplicationSet.
-- Set a CNPG `Cluster`'s `spec.instances` to `0`: the controller rejects it. Postgres scales to zero with the annotation `cnpg.io/hibernation=on`. `make lint` checks each environment as Argo CD renders it.
+- Set a CNPG `Cluster`'s `spec.instances` to `0`: the controller rejects it. Postgres scales to zero with the annotation `cnpg.io/hibernation=on`, which the policy in `platform/postgres-hibernation` sets. `make lint` checks each environment as Argo CD renders it.
 - Add a `replicas` field to an app's Deployments: Argo CD's self-heal would undo the count KEDA sets. `make lint` checks each environment as Argo CD renders it.
+- Set `cnpg.io/hibernation` in an app's chart: Argo CD's self-heal would undo the value the policy sets. `make lint` checks each environment as Argo CD renders it.
 
 ## Where things go
 
@@ -61,6 +62,9 @@ Routing and scaling:
 - Each environment's ConfigMap `environment-status` is created with an empty `status.json`, and the scale-to-zero ApplicationSet tells Argo CD to ignore its `data` (`ignoreDifferences` with `RespectIgnoreDifferences`). A Kyverno policy (`platform/environment-status`) writes it when the environment stops, and self-heal would otherwise empty it. It has to be written at the stop: KEDA's `lastActiveTime` changes about a second after a new request, before the waiting page can ask for it.
 - Each `InterceptorRoute` scales on `requestRate` as well as `concurrency`. The waiting page answers in about a millisecond, and the scaler samples the requests in progress only twice a second, so with `concurrency` alone a visit to the waiting page would never start the environment.
 - Don't scale on Hubble L7 metrics or Envoy upstream metrics. Both were tried, and neither fires while the Deployment is at zero, because Envoy returns a 503 without passing the request on.
+- Postgres doesn't hibernate on a timer. The Kyverno policy in `platform/postgres-hibernation` runs whenever a Deployment in an environment changes, and sets `cnpg.io/hibernation` from the replica counts. So Postgres starts with the frontend and backend, from the same KEDA signal, and stops when KEDA stops them, after the same `cooldownPeriod`.
+- The policy's `failurePolicy` is `Ignore`, because its webhook is in the path of every change KEDA makes to a Deployment: with `Fail`, a Kyverno outage would stop environments from starting. The cost: a start or stop that happens while Kyverno's admission controller or CloudNativePG's operator is down doesn't change the annotation. Kyverno retries for a few seconds only, and nothing checks again until the next change. Tested on kind on 25 November 2026.
+- Kyverno checks a policy's CEL when the policy is applied, and `make lint` doesn't. Before pushing a change to the policy, apply it with `kubectl apply -k platform/postgres-hibernation --dry-run=server` on a kind cluster that runs Kyverno, or Argo CD's sync will fail.
 
 OpenTofu and the first install:
 
@@ -100,4 +104,4 @@ Argo CD:
 
 1. `make lint` passes.
 2. For a change in `platform/`, `envs/` or an app's chart, the diff from `platform/root/diff.sh` shows changes only in the Applications you meant to change.
-3. For a change to scaling, routing or Karpenter, run a full cycle on a cluster and report the timings. Start with the environment at zero, request its host, and watch the pods and nodes come up. Then stop the traffic and check that the pods go back to zero, and that the database and the node do too once Postgres hibernation exists. Say which cluster you used. Karpenter and node removal can only be checked on EKS, where every command needs approval.
+3. For a change to scaling, routing or Karpenter, run a full cycle on a cluster and report the timings. Start with the environment at zero, request its host, and watch the pods and nodes come up. Then stop the traffic and check that the pods go back to zero, and that the database and the node do too. Say which cluster you used. Karpenter and node removal can only be checked on EKS, where every command needs approval.
