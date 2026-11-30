@@ -30,6 +30,8 @@
 #
 # BASE_LABEL names the base in the comment, for example main. RUN_URL, when
 # set, links the comment to the workflow run that holds full.diff.
+# CHART_CACHE, when set, is a folder that keeps the downloaded charts for
+# the next run. The workflow keeps it between runs.
 
 set -euo pipefail
 
@@ -64,6 +66,49 @@ kustomize_build() {
   fi
 }
 
+# Charts from a registry are downloaded once per version, for both
+# checkouts. Without CHART_CACHE, a temporary folder, deleted on exit.
+chart_cache=${CHART_CACHE:-}
+if [[ -z $chart_cache ]]; then
+  chart_cache=$(mktemp -d)
+  trap 'rm -rf "$chart_cache"' EXIT
+fi
+mkdir -p "$chart_cache"
+
+# fetch_chart <chartRepo> <chart> <version> prints the path of the chart's
+# archive, and downloads it first if the cache doesn't have it. Public
+# registries limit anonymous downloads by IP address, and GitHub's runners
+# share theirs, so a download that fails is tried again after a pause.
+fetch_chart() {
+  local repo=$1 chart=$2 version=$3 dir attempt
+  local -a ref
+  # A chartRepo without a scheme is an OCI registry: Argo CD expects it
+  # without oci://, Helm with it.
+  if [[ $repo == *://* ]]; then
+    ref=("$chart" --repo "$repo")
+  else
+    ref=("oci://$repo/$chart")
+  fi
+  # One folder per repository, as two repositories may have a chart of the
+  # same name.
+  dir=$chart_cache/$(printf '%s' "$repo" | tr -c 'A-Za-z0-9.-' '_')
+  if [[ ! -f $dir/$chart-$version.tgz ]]; then
+    mkdir -p "$dir"
+    for attempt in 1 2 3 4; do
+      if helm pull "${ref[@]}" --version "$version" --destination "$dir" >&2; then
+        break
+      fi
+      if [[ $attempt -eq 4 ]]; then
+        echo "Couldn't download $chart $version from $repo" >&2
+        return 1
+      fi
+      echo "Downloading $chart $version failed, trying again in $((attempt * 15))s" >&2
+      sleep $((attempt * 15))
+    done
+  fi
+  printf '%s\n' "$dir/$chart-$version.tgz"
+}
+
 # Prints <key> from an app.yaml, which uses plain "key: value" lines.
 app_value() {
   sed -n "s/^$2: *//p" "$1"
@@ -77,8 +122,8 @@ domain=dev.example.com
 # render <checkout> <dir> writes <dir>/<Application>.yaml for every
 # Application the ApplicationSet creates from <checkout>.
 render() {
-  local checkout=$1 dest=$2 app dir name namespace chart chart_repo param domain_values env
-  local -a chart_ref domain_args values_args
+  local checkout=$1 dest=$2 app dir name namespace chart archive param domain_values env
+  local -a domain_args values_args
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
     "$checkout"/platform/dns/*/app.yaml; do
@@ -107,15 +152,8 @@ render() {
       if [[ -n $domain_values ]]; then
         values_args+=(--values "$dir/$domain_values")
       fi
-      chart_repo=$(app_value "$app" chartRepo)
-      # A chartRepo without a scheme is an OCI registry: Argo CD expects it
-      # without oci://, Helm with it.
-      if [[ $chart_repo == *://* ]]; then
-        chart_ref=("$chart" --repo "$chart_repo")
-      else
-        chart_ref=("oci://$chart_repo/$chart")
-      fi
-      helm template "${chart_ref[@]}" --version "$(app_value "$app" chartVersion)" \
+      archive=$(fetch_chart "$(app_value "$app" chartRepo)" "$chart" "$(app_value "$app" chartVersion)")
+      helm template "$archive" \
         --name-template "$name" --namespace "$namespace" --kube-version "$kube_version" \
         "${values_args[@]}" ${domain_args[@]+"${domain_args[@]}"} \
         --include-crds >"$dest/$name.yaml"

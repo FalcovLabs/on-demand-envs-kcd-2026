@@ -70,10 +70,22 @@ jobs:
 
           echo "$bin" >>"$GITHUB_PATH"
 
+      # The charts from registries, kept between runs, so each version is
+      # downloaded once rather than on every run. Public registries limit
+      # anonymous downloads by IP address, and runners share theirs. A chart
+      # version never changes, so an older cache is still right: it only
+      # lacks the versions that are new since.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/charts
+          key: argocd-diff-charts-${{ hashFiles('platform/**/app.yaml') }}
+          restore-keys: argocd-diff-charts-
+
       - name: Render both commits and compare them
         env:
           BASE_LABEL: ${{ github.base_ref }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHART_CACHE: ${{ runner.temp }}/charts
         run: platform/root/diff.sh "$RUNNER_TEMP/base" . "$RUNNER_TEMP/argocd-diff"
 
       - name: Add the comment to the job summary
