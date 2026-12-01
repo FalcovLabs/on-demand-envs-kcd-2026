@@ -1,5 +1,5 @@
 # Values for the scale-to-zero chart. The ApplicationSet sets host;
-# envs/<env>/scale-to-zero.yaml sets service, port and deployments.
+# apps/<app>/scale-to-zero.yaml sets service, port and deployments.
 
 # The host name the environment answers on, the same as its app's
 # HTTPRoute.

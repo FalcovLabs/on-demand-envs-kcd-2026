@@ -1,0 +1,10 @@
+# Values for this chart, the ApplicationSet for dev environments.
+
+scaleToZero:
+  # Whether a dev environment scales to zero when its envs/<env>/app.yaml
+  # doesn't say, with scaleToZero: enabled or scaleToZero: disabled.
+  #   false: opt-in. Only the environments with scaleToZero: enabled do.
+  #   true:  opt-out. Every environment does, except those with
+  #          scaleToZero: disabled.
+  # docs/scale_to_zero_rollout.md explains when to switch, and how.
+  enabledByDefault: false

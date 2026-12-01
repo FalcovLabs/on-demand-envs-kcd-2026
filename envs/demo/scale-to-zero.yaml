@@ -1,8 +1,0 @@
-# This environment scales to zero: platform/dev-envs/scale-to-zero
-# deploys its KEDA resources from these values. To keep it running all
-# the time, delete this file and the route in values.yaml.
-service: qna-board-frontend
-port: 80
-deployments:
-  - qna-board-frontend
-  - qna-board-backend

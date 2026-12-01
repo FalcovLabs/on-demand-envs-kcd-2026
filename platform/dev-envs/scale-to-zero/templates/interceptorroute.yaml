@@ -4,11 +4,18 @@
 apiVersion: http.keda.sh/v1beta1
 kind: InterceptorRoute
 metadata:
-  name: {{ required "service is set in envs/<env>/scale-to-zero.yaml" .Values.service }}
+  name: {{ required "service is set in apps/<app>/scale-to-zero.yaml" .Values.service }}
+  annotations:
+    # Before the ScaledObjects: until it exists, the scaler can't give KEDA
+    # its metric, and the Deployments never start from zero. It goes early,
+    # rather than the ScaledObjects late, because Argo CD waits for a wave
+    # to be healthy before it starts the next one: a later wave would wait
+    # for the app, and for Postgres, which isn't healthy while hibernated.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   target:
     service: {{ .Values.service }}
-    port: {{ required "port is set in envs/<env>/scale-to-zero.yaml" .Values.port }}
+    port: {{ required "port is set in apps/<app>/scale-to-zero.yaml" .Values.port }}
   rules:
     - hosts:
         - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}

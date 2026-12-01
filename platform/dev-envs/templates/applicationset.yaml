@@ -1,2 +1,1 @@
-{{- /* Rendered as is: the ApplicationSet has its own templates, which Argo CD fills in and Helm must leave alone. */ -}}
-{{ .Files.Get "applicationset.yaml" }}
+{{ include "dev-envs.render" (dict "root" . "file" "applicationset.yaml") }}

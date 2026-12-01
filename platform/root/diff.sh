@@ -8,10 +8,10 @@
 # kustomize build for a Kustomize folder):
 #   - every Application the ApplicationSet in this folder creates on EKS
 #     with a domain, platform/eks/ and platform/dns/ included;
-#   - every dev environment the ApplicationSets in platform/dev-envs create
-#     from envs/: the chart in apps/ that its app.yaml names, and, with a
-#     scale-to-zero.yaml, its KEDA resources.
-# Change it together with any of these ApplicationSets.
+#   - every dev environment the ApplicationSet in platform/dev-envs creates
+#     from envs/: the chart in apps/ that its app.yaml names, and, if it
+#     scales to zero, its KEDA resources.
+# Change it together with either ApplicationSet.
 #
 # It doesn't read the cluster. Argo CD also passes the API versions the
 # cluster serves to Helm, so a chart that checks for one may render a little
@@ -123,7 +123,8 @@ domain=dev.example.com
 # Application the ApplicationSet creates from <checkout>.
 render() {
   local checkout=$1 dest=$2 app dir name namespace chart archive param domain_values env
-  local -a domain_args values_args
+  local -a domain_args values_args route_values stz_values
+  local stz_name
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
     "$checkout"/platform/dns/*/app.yaml; do
@@ -192,31 +193,58 @@ render() {
       echo "${dir#"$checkout"/}: app.yaml must name a folder in apps/ that has a chart/, got '$chart'" >&2
       return 1
     fi
+    # Whether it scales to zero: scaleToZero in its app.yaml, or
+    # scaleToZero.enabledByDefault in platform/dev-envs/values.yaml. The
+    # environment's Application then also deploys the KEDA resources, and
+    # routes through the interceptor. Before that setting existed, an
+    # environment scaled to zero when its folder had a scale-to-zero.yaml,
+    # which a second ApplicationSet deployed as env-<folder>-scale-to-zero,
+    # and its values.yaml routed it through the interceptor.
+    stz_values=()
+    route_values=()
+    stz_name=$name
+    if [[ -f $dir/scale-to-zero.yaml ]]; then
+      stz_values=(--values "$dir/scale-to-zero.yaml")
+      stz_name=env-$env-scale-to-zero
+    elif [[ $(scale_to_zero "$checkout" "$app") == enabled ]]; then
+      stz_values=(--values "$checkout/apps/$chart/scale-to-zero.yaml")
+      route_values=(--values "$checkout/platform/dev-envs/interceptor-route.yaml")
+    fi
     echo "Rendering ${dir#"$checkout"/}" >&2
     helm template "$checkout/apps/$chart/chart" \
       --name-template "$chart" --namespace "$name" --kube-version "$kube_version" \
-      --values "$dir/values.yaml" --set "environment=$env" --set "host=$env.$domain" \
+      ${route_values[@]+"${route_values[@]}"} --values "$dir/values.yaml" \
+      --set "environment=$env" --set "host=$env.$domain" \
       >"$dest/$name.yaml"
-  done
 
-  # Their KEDA resources: the Application env-<folder>-scale-to-zero for
-  # every envs/<folder>/scale-to-zero.yaml, from the second ApplicationSet
-  # in platform/dev-envs.
-  for app in "$checkout"/envs/*/scale-to-zero.yaml; do
-    [[ -f $app ]] || continue
-    dir=$(dirname "$app")
-    env=$(basename "$dir")
-    name=env-$env-scale-to-zero
-    if [[ -e $dest/$name.yaml ]]; then
-      echo "${dir#"$checkout"/}: another Application is named $name too, and Application names must be unique" >&2
+    [[ ${#stz_values[@]} -gt 0 ]] || continue
+    if [[ $stz_name != "$name" && -e $dest/$stz_name.yaml ]]; then
+      echo "${dir#"$checkout"/}: another Application is named $stz_name too, and Application names must be unique" >&2
       return 1
     fi
-    echo "Rendering ${dir#"$checkout"/}/scale-to-zero.yaml" >&2
-    helm template "$checkout/platform/dev-envs/scale-to-zero" \
-      --name-template scale-to-zero --namespace "env-$env" --kube-version "$kube_version" \
-      --values "$app" --set "host=$env.$domain" \
-      >"$dest/$name.yaml"
+    echo "Rendering ${dir#"$checkout"/} scale-to-zero" >&2
+    {
+      [[ $stz_name != "$name" ]] || echo "---"
+      helm template "$checkout/platform/dev-envs/scale-to-zero" \
+        --name-template scale-to-zero --namespace "env-$env" --kube-version "$kube_version" \
+        "${stz_values[@]}" --set "host=$env.$domain"
+    } >>"$dest/$stz_name.yaml"
   done
+}
+
+# scale_to_zero <checkout> <app.yaml> prints enabled or disabled, as the
+# ApplicationSet in platform/dev-envs decides it.
+scale_to_zero() {
+  local value
+  value=$(app_value "$2" scaleToZero | tr -d "\"'")
+  if [[ -z $value ]]; then
+    if [[ $(sed -n 's/^  enabledByDefault: *//p' "$1/platform/dev-envs/values.yaml" 2>/dev/null) == true ]]; then
+      value=enabled
+    else
+      value=disabled
+    fi
+  fi
+  echo "$value"
 }
 
 # Argo CD passes the cluster's Kubernetes version to Helm. When it syncs the
@@ -238,7 +266,7 @@ for name in $names; do
   before=$out/base/$name.yaml
   after=$out/head/$name.yaml
   if [[ ! -f $after ]]; then
-    table+="| \`$name\` | Folder removed. The ApplicationSet never deletes an Application, so this one keeps running as it is. To delete it, follow \"Remove a component\" in the README. |"$'\n'
+    table+="| \`$name\` | No longer generated. An ApplicationSet never deletes an Application, so this one keeps running as it is. To delete it, follow \"Remove a component\" in the README. |"$'\n'
     continue
   fi
   [[ -f $before ]] || before=/dev/null

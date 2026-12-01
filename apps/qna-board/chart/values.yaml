@@ -17,8 +17,9 @@ gateway:
 route:
   # Where the HTTPRoute sends requests: the frontend Service by default. An
   # environment that scales to zero sends them to the KEDA HTTP add-on's
-  # interceptor instead, which passes them on to the frontend; make env
-  # writes that in the environment's values.yaml.
+  # interceptor instead, which passes them on to the frontend: the
+  # ApplicationSet in platform/dev-envs adds
+  # platform/dev-envs/interceptor-route.yaml to its values.
   backend:
     name: qna-board-frontend
     # Empty: the environment's own namespace.

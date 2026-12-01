@@ -1,0 +1,15 @@
+# Values the ApplicationSet in applicationset.yaml adds to the app's chart
+# for an environment that scales to zero, before envs/<env>/values.yaml,
+# which can set another timeout but not another backend (make lint). The
+# route goes through the KEDA HTTP add-on's interceptor, which starts the
+# environment on the first request and answers with the waiting page
+# meanwhile. A chart in apps/ that can scale to zero takes these values.
+route:
+  backend:
+    name: keda-add-ons-http-interceptor-proxy
+    namespace: keda
+    port: 8080
+  # Longer than the interceptor's readinessTimeout in
+  # platform/keda-add-ons-http/values.yaml, or a request held during a
+  # cold start fails first. make lint checks it.
+  timeout: 150s

@@ -1,7 +1,8 @@
-# What make env writes to envs/<env>/scale-to-zero.yaml for this app, so
-# new environments scale to zero: the Service that receives requests, and
-# the Deployments that start and stop with them. Only names: the KEDA
-# resources come from platform/dev-envs/scale-to-zero.
+# What an environment of this app needs to scale to zero: the Service that
+# receives its requests, and the Deployments that start and stop with them.
+# The Application of every environment of this app that scales to zero
+# deploys platform/dev-envs/scale-to-zero with these values, as its second
+# source. Only names: the KEDA resources come from that chart.
 service: qna-board-frontend
 port: 80
 deployments:

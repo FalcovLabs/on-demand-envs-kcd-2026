@@ -5,6 +5,19 @@
 # namespace env-alice. The prefix keeps an environment's namespace apart
 # from the platform's, such as keda or argocd.
 #
+# An environment scales to zero when its app.yaml says scaleToZero: enabled,
+# or says nothing while scaleToZero.enabledByDefault in values.yaml is true
+# (templates/ writes that default in templatePatch below). Its Application
+# then has a second source, the chart in scale-to-zero/ with
+# apps/<app>/scale-to-zero.yaml: the KEDA resources that start the
+# environment on its first request and stop it when requests stop. Its
+# route goes through the interceptor (interceptor-route.yaml). The app's
+# chart knows nothing about KEDA; only the Application holds both. When the
+# environment stops scaling to zero, the next sync prunes the KEDA
+# resources, and its Deployments get their pod back. Its namespace and
+# Application get the label on-demand-dev-envs/scale-to-zero, enabled or
+# disabled, so anyone can see which mode it is in.
+#
 # Every chart in apps/ gets two values from here: environment, the folder's
 # name, and host. Like platform/root/applicationset.yaml, it reads the
 # repository, revision and domain from Argo CD's cluster Secret, which make
@@ -43,32 +56,27 @@ spec:
               revision: '{{ .metadata.annotations.revision }}'
               files:
                 - path: envs/*/app.yaml
+  # The sources are in templatePatch below, because they depend on whether
+  # the environment scales to zero.
   template:
     metadata:
       name: 'env-{{ .path.basename }}'
     spec:
       project: default
-      source:
-        repoURL: '{{ .metadata.annotations.repoURL }}'
-        targetRevision: '{{ .metadata.annotations.revision }}'
-        path: 'apps/{{ .app }}/chart'
-        helm:
-          releaseName: '{{ .app }}'
-          # Relative to the chart's folder. .path.path is the folder that
-          # holds app.yaml.
-          valueFiles:
-            - '../../../{{ .path.path }}/values.yaml'
-          parameters:
-            - name: environment
-              value: '{{ .path.basename }}'
-            # index rather than .metadata.annotations.domain, which
-            # missingkey=error would reject on a cluster without a domain.
-            - name: host
-              value: '{{ .path.basename }}.{{ index .metadata.annotations "domain" | default "localhost" }}'
       destination:
         server: '{{ .server }}'
         namespace: 'env-{{ .path.basename }}'
+      # Kyverno writes the environment's last stop in this ConfigMap
+      # (platform/environment-status), which only environments that scale
+      # to zero have. Without this, self-heal would empty it again.
+      ignoreDifferences:
+        - kind: ConfigMap
+          name: environment-status
+          jsonPointers:
+            - /data
       syncPolicy:
+        # prune also deletes the KEDA resources when the environment stops
+        # scaling to zero.
         automated:
           prune: true
           selfHeal: true
@@ -80,12 +88,63 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
-          # The CRDs of CloudNativePG and the Gateway API come from other
-          # Applications, which may sync later on a new cluster.
+          # The CRDs of CloudNativePG, KEDA, its HTTP add-on and the Gateway
+          # API come from other Applications, which may sync later on a new
+          # cluster.
           - SkipDryRunOnMissingResource=true
+          # A sync also leaves the fields in ignoreDifferences as they are.
+          - RespectIgnoreDifferences=true
         retry:
           limit: 10
           backoff:
             duration: 10s
             factor: 2
             maxDuration: 3m
+  # Added to the template above. index, because missingkey=error rejects
+  # .scaleToZero when app.yaml doesn't have it, and .metadata.annotations.domain
+  # on a cluster without a domain. Anything but enabled counts as disabled,
+  # so a YAML boolean, which make lint rejects, can't break the template or
+  # fall back to the default. Value files are relative to each chart's
+  # folder; .path.path is the folder that holds app.yaml.
+  templatePatch: |
+    {{- $scaleToZero := "SCALE_TO_ZERO_DEFAULT" }}
+    {{- if not (or (kindIs "invalid" (index . "scaleToZero")) (eq (toString (index . "scaleToZero")) "")) }}
+    {{- $scaleToZero = eq (toString (index . "scaleToZero")) "enabled" | ternary "enabled" "disabled" }}
+    {{- end }}
+    {{- $host := printf "%s.%s" .path.basename (index .metadata.annotations "domain" | default "localhost") }}
+    metadata:
+      labels:
+        on-demand-dev-envs/scale-to-zero: '{{ $scaleToZero }}'
+    spec:
+      syncPolicy:
+        managedNamespaceMetadata:
+          labels:
+            on-demand-dev-envs/scale-to-zero: '{{ $scaleToZero }}'
+      sources:
+        - repoURL: '{{ .metadata.annotations.repoURL }}'
+          targetRevision: '{{ .metadata.annotations.revision }}'
+          path: 'apps/{{ .app }}/chart'
+          helm:
+            releaseName: '{{ .app }}'
+            valueFiles:
+              {{- if eq $scaleToZero "enabled" }}
+              - '../../../platform/dev-envs/interceptor-route.yaml'
+              {{- end }}
+              - '../../../{{ .path.path }}/values.yaml'
+            parameters:
+              - name: environment
+                value: '{{ .path.basename }}'
+              - name: host
+                value: '{{ $host }}'
+        {{- if eq $scaleToZero "enabled" }}
+        - repoURL: '{{ .metadata.annotations.repoURL }}'
+          targetRevision: '{{ .metadata.annotations.revision }}'
+          path: platform/dev-envs/scale-to-zero
+          helm:
+            releaseName: scale-to-zero
+            valueFiles:
+              - '../../../apps/{{ .app }}/scale-to-zero.yaml'
+            parameters:
+              - name: host
+                value: '{{ $host }}'
+        {{- end }}

@@ -106,7 +106,7 @@ The first branch is `staticRoutes`, the other `coldStart.placeholder`, both on t
 
 ## The configuration
 
-Almost everything is in `platform/dev-envs/scale-to-zero/`, the chart that makes an environment scale to zero. The app's chart knows nothing about it, and nothing changes in `envs/` or `apps/`: every environment with a `scale-to-zero.yaml` gets the page.
+Almost everything is in `platform/dev-envs/scale-to-zero/`, the chart that makes an environment scale to zero. The app's chart knows nothing about it, and nothing changes in `envs/` or `apps/`: every environment that scales to zero gets the page ([scale_to_zero_rollout.md](scale_to_zero_rollout.md)).
 
 | File | What it holds |
 | --- | --- |
@@ -116,7 +116,7 @@ Almost everything is in `platform/dev-envs/scale-to-zero/`, the chart that makes
 | `files/waiting-page.html` | The page: HTML, CSS and a short script, with no external files |
 | `values.yaml` | `requestRateWindow`, `cooldownPeriod`, and `waitingPage`: `slowAfterSeconds`, the prices and the calculator's settings |
 | `platform/environment-status/` | The Kyverno policy that writes `status.json`, and a ClusterRole that lets it read ScaledObjects |
-| `platform/dev-envs/scale-to-zero-applicationset.yaml` | `ignoreDifferences` on the data of `environment-status`, so self-heal doesn't empty it |
+| `platform/dev-envs/applicationset.yaml` | adds the chart as a second source to the environment's Application, and `ignoreDifferences` on the data of `environment-status`, so self-heal doesn't empty it |
 
 The `InterceptorRoute` for `envs/demo`, as Argo CD renders it:
 
@@ -124,7 +124,7 @@ The `InterceptorRoute` for `envs/demo`, as Argo CD renders it:
 apiVersion: http.keda.sh/v1beta1
 kind: InterceptorRoute
 metadata:
-  name: qna-board-frontend          # the Service from envs/demo/scale-to-zero.yaml
+  name: qna-board-frontend          # the Service from apps/qna-board/scale-to-zero.yaml
 spec:
   target:
     service: qna-board-frontend
@@ -367,7 +367,7 @@ To try a change on a cluster before pushing it, follow "To try a change with kub
 | The environment never goes back to zero | Something still sends requests: an open tab of the app or of the waiting page, a health check, or a CI job |
 | "Taking longer than usual" on every cold start | A start that needs a node and Postgres takes 1.5 to 2 minutes. Raise `waitingPage.slowAfterSeconds` |
 | The page doesn't say how long the environment was stopped | Check `kubectl -n env-<name> get configmap environment-status -o yaml`. `{}` means no stop since the policy was installed. If it stays `{}` after a stop, check that the `environment-status` Application is synced, and the Kyverno background controller's logs |
-| The stop is written, then emptied again | The Application `env-<name>-scale-to-zero` lacks the `ignoreDifferences` on `environment-status` from the ApplicationSet, so self-heal undoes it |
+| The stop is written, then emptied again | The Application `env-<name>` lacks the `ignoreDifferences` on `environment-status` from the ApplicationSet, so self-heal undoes it |
 
 ## Not done yet
 

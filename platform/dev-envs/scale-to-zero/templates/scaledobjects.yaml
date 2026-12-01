@@ -4,7 +4,7 @@ interceptor counts for the InterceptorRoute. So every Deployment starts on
 the first request, together, rather than one after another.
 */ -}}
 {{- if not .Values.deployments }}
-{{- fail "deployments is set in envs/<env>/scale-to-zero.yaml" }}
+{{- fail "deployments is set in apps/<app>/scale-to-zero.yaml" }}
 {{- end }}
 {{- range .Values.deployments }}
 ---
@@ -12,10 +12,6 @@ apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
   name: {{ . }}
-  annotations:
-    # After the InterceptorRoute: until it exists, the scaler can't give
-    # KEDA its metric, and the Deployment never starts from zero.
-    argocd.argoproj.io/sync-wave: "1"
 spec:
   scaleTargetRef:
     name: {{ . }}

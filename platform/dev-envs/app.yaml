@@ -1,6 +1,6 @@
-# The two ApplicationSets for dev environments: applicationset.yaml turns
-# every envs/<env>/app.yaml into the environment's app, and
-# scale-to-zero-applicationset.yaml every envs/<env>/scale-to-zero.yaml into
-# its KEDA resources. No chart named: this folder is our own chart, which
-# deploys both files as they are, like platform/root.
+# The ApplicationSet for dev environments: applicationset.yaml turns every
+# envs/<env>/app.yaml into the environment's Application, with the KEDA
+# resources from scale-to-zero/ when it scales to zero. No chart named:
+# this folder is our own chart, which deploys that file with the default
+# from values.yaml filled in.
 namespace: argocd

@@ -1,9 +1,10 @@
 apiVersion: v2
 name: dev-envs
 description: >-
-  The two ApplicationSets for dev environments: one Application per
-  envs/<env>/app.yaml, and one per envs/<env>/scale-to-zero.yaml. They are
-  plain YAML in this folder; the chart only makes it deploy like our other
-  charts. scale-to-zero/ is the chart the second ApplicationSet deploys.
+  The ApplicationSet for dev environments: one Application per
+  envs/<env>/app.yaml, which also deploys scale-to-zero/ when the
+  environment scales to zero. It is plain YAML in this folder; the chart
+  fills in the default from values.yaml (scaleToZero.enabledByDefault), and
+  leaves the rest as it is.
 type: application
 version: 0.1.0

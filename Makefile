@@ -166,12 +166,32 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml))
 	@# The ApplicationSet in platform/dev-envs sets these two values.
 	helm lint --quiet $(dir $(wildcard apps/*/chart/Chart.yaml)) --set environment=lint,host=lint.localhost
-	@# host from the ApplicationSet, the rest as in an envs/<env>/scale-to-zero.yaml.
+	@# host from the ApplicationSet, the rest as in an apps/<app>/scale-to-zero.yaml.
 	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint}
+	@# The dev-envs chart in opt-out mode too: values.yaml sets opt-in.
+	helm lint --quiet platform/dev-envs --set scaleToZero.enabledByDefault=true
+	@# Each environment says enabled, disabled or nothing. One that scales to
+	@# zero needs an app with a scale-to-zero.yaml, which names its Service
+	@# and Deployments. envs/<env>/scale-to-zero.yaml is from before
+	@# scaleToZero existed, and nothing reads it any more. make env wrote
+	@# route.backend then: it would keep the route on the interceptor, or
+	@# off it, whatever scaleToZero says.
+	@default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
+	  [ -n "$$default" ] || { echo "platform/dev-envs/values.yaml: scaleToZero.enabledByDefault must be true or false" >&2; exit 1; }; \
+	  for f in $(wildcard envs/*/app.yaml); do \
+	    v=$$(sed -n 's/^scaleToZero: *//p' "$$f" | tr -d "\"'"); app=$$(sed -n 's/^app: *//p' "$$f"); \
+	    case "$$v" in enabled|disabled|"") ;; *) echo "$$f: scaleToZero must be enabled or disabled, got '$$v'" >&2; exit 1;; esac; \
+	    if [ "$$v" = enabled ] || { [ -z "$$v" ] && [ "$$default" = true ]; }; then \
+	      [ -f "apps/$$app/scale-to-zero.yaml" ] || { echo "$$f: scales to zero, but apps/$$app has no scale-to-zero.yaml. Add one, or set scaleToZero: disabled" >&2; exit 1; }; \
+	    fi; \
+	    [ ! -f "$$(dirname "$$f")/scale-to-zero.yaml" ] || { echo "$$(dirname "$$f")/scale-to-zero.yaml: no longer read. Set scaleToZero in app.yaml instead" >&2; exit 1; }; \
+	    ! awk '/^[^ #]/ { route = /^route:/ } route && /^  backend:/ { found = 1 } END { exit !found }' "$$(dirname "$$f")/values.yaml" || \
+	      { echo "$$(dirname "$$f")/values.yaml: remove route.backend. scaleToZero decides where the route goes" >&2; exit 1; }; \
+	  done
 	@# A route through the interceptor must wait longer than the interceptor
 	@# holds a request during a cold start, or the request fails first.
 	@readiness=$$(sed -n 's/^  readinessTimeout: *\([0-9]*\)s$$/\1/p' platform/keda-add-ons-http/values.yaml); \
-	  for f in $(wildcard envs/*/values.yaml); do \
+	  for f in platform/dev-envs/interceptor-route.yaml $(wildcard envs/*/values.yaml); do \
 	    t=$$(sed -n 's/^  timeout: *\([0-9]*\)s$$/\1/p' "$$f"); \
 	    [ -z "$$t" ] || [ "$$t" -gt "$$readiness" ] || { echo "$$f: route timeout $${t}s must be longer than the interceptor's readinessTimeout, $${readiness}s" >&2; exit 1; }; \
 	  done
@@ -205,13 +225,19 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@# self-heal would undo the count KEDA sets. CNPG rejects 0 instances:
 	@# Postgres scales to zero by hibernation instead, and with the
 	@# hibernation annotation in the chart, self-heal would undo the value
-	@# the policy in platform/postgres-hibernation sets.
-	@set -o pipefail; for dir in $(dir $(wildcard envs/*/app.yaml)); do \
-	  env=$$(basename "$$dir"); app=$$(sed -n 's/^app: *//p' "$${dir}app.yaml"); \
-	  helm template "$$env" "apps/$$app/chart" -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" | \
+	@# the policy in platform/postgres-hibernation sets. A sync wave other
+	@# than the InterceptorRoute's would make a sync wait for a hibernated
+	@# Postgres, or for an app that can't start.
+	@set -o pipefail; default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
+	for dir in $(dir $(wildcard envs/*/app.yaml)); do \
+	  env=$$(basename "$$dir"); app=$$(sed -n 's/^app: *//p' "$${dir}app.yaml"); v=$$(sed -n 's/^scaleToZero: *//p' "$${dir}app.yaml" | tr -d "\"'"); \
+	  route=""; if [ "$$v" = enabled ] || { [ -z "$$v" ] && [ "$$default" = true ]; }; then route="-f platform/dev-envs/interceptor-route.yaml"; fi; \
+	  { helm template "$$app" "apps/$$app/chart" $$route -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" && \
+	    { [ -z "$$route" ] || { echo "---"; helm template scale-to-zero platform/dev-envs/scale-to-zero -f "apps/$$app/scale-to-zero.yaml" --set "host=$$env.lint.localhost"; }; }; } | \
 	  awk -v env="$$dir" '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
 	    kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
 	    kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
+	    /argocd\.argoproj\.io\/sync-wave:/ && !(kind == "InterceptorRoute" && /"-1"/) { print env ": a " kind " sets a sync wave" > "/dev/stderr"; bad = 1 } \
 	    kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
 	    END { exit bad }' || exit 1; \
 	done
