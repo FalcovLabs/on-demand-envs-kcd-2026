@@ -146,6 +146,37 @@ With a domain, Argo CD's UI is also on `https://argocd.<domain>`, and the admin 
 
 Every member of the team gets full access to Argo CD, like the admin account. Anyone else is refused by Dex, before reaching Argo CD.
 
+### Deploy each push at once (optional)
+
+Argo CD looks for new commits about every 3 minutes. With a domain, GitHub can tell it about each push instead, so a merge on the branch the cluster deploys is applied within seconds. Argo CD keeps polling, so a webhook that fails only delays a change. You need admin rights on the repository that Argo CD deploys.
+
+1. Generate a secret, which GitHub signs each webhook with, and store it in SSM Parameter Store, next to the Cloudflare token:
+   ```
+   SECRET=$(openssl rand -hex 32)
+   aws ssm put-parameter --region eu-central-1 --type SecureString \
+     --name /on-demand-dev-envs/argocd-github-webhook-secret --value "$SECRET"
+   unset SECRET
+   ```
+2. External Secrets copies it into the Secret `argocd/argocd-github-webhook`. `kubectl -n argocd get externalsecret argocd-github-webhook` shows when it has. argocd-server then reads it at once. The ApplicationSet controller reads it only when it starts, so restart it:
+   ```
+   kubectl -n argocd rollout restart deployment argocd-applicationset-controller
+   ```
+3. Create two webhooks on the repository, both for push events only. One goes to argocd-server, which refreshes the Applications. The other goes to the ApplicationSet controller, which creates the Applications of new folders in `platform/` and `envs/`. With the GitHub CLI, in your clone, which fills in `{owner}/{repo}`:
+   ```
+   SECRET=$(aws ssm get-parameter --region eu-central-1 --with-decryption \
+     --name /on-demand-dev-envs/argocd-github-webhook-secret --query Parameter.Value --output text)
+   for path in webhook applicationset-webhook; do
+     gh api 'repos/{owner}/{repo}/hooks' -f 'events[]=push' \
+       -f "config[url]=https://argocd.<domain>/api/$path" \
+       -f 'config[content_type]=json' -f "config[secret]=$SECRET"
+   done
+   unset SECRET
+   ```
+   Or in the repository's settings, under Webhooks: the same two URLs, content type `application/json`, the secret, and "Just the push event".
+4. After your next push, each webhook's "Recent Deliveries", in the repository's settings, shows the push with response 200. Otherwise the response says why, for example when the secret doesn't match.
+
+To change the secret: step 1 with `--overwrite` on `put-parameter`, step 2, then the new secret on both webhooks in the repository's settings.
+
 ## Everyday work
 
 - Run `make lint` before you push. CI runs it on every pull request too. Besides formatting and validation, it checks that every version is exact, that the ApplicationSets keep the settings that stop them from deleting Applications, and that no file contains an AWS account ID or the domain in your `local.mk`.
@@ -156,7 +187,7 @@ Every member of the team gets full access to Argo CD, like the admin account. An
   platform/root/diff.sh /tmp/main . /tmp/argocd-diff
   ```
   The comment is then in `/tmp/argocd-diff/comment.md`, the whole diff in `full.diff`.
-- After a push, Argo CD applies the change within about 3 minutes.
+- After a push, Argo CD applies the change within seconds if the repository's webhooks are set up (see "Deploy each push at once" above), within about 3 minutes otherwise.
 - To try a branch on the cluster: push it, then run `make platform` while it's checked out. After the merge: `git switch main`, `git pull`, `make platform`.
 - To try a change with kubectl before you push it, first turn off automated sync on the Application that deploys it, in the Argo CD UI or with:
   ```

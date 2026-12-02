@@ -2,7 +2,10 @@
 # on a cluster with a domain only (domainValues in app.yaml). They put the
 # UI on https://argocd.<domain> through the Gateway, with GitHub login for
 # the members of one GitHub team. The admin account from make argocd-ui
-# works there too, as a way in when GitHub login fails.
+# works there too, as a way in when GitHub login fails. They also let
+# GitHub's webhooks reach Argo CD, so a push is deployed within seconds
+# instead of at the next poll. Without a domain, GitHub can't reach the
+# cluster, and Argo CD polls the repository.
 
 server:
   # The route on the Gateway's argocd listener (platform/gateway). It names
@@ -26,6 +29,35 @@ server:
         # every request after 15s by default; 0s turns that limit off.
         timeouts:
           request: 0s
+
+# argocd-server receives GitHub's webhook on /api/webhook (the route above)
+# and refreshes the Applications that deploy the pushed branch. The
+# ApplicationSet controller receives it too, to create the Applications of
+# new folders in platform/ and envs/ at once, but it listens on the same
+# path. So this route gives it a path of its own, and rewrites it to the one
+# it expects. Exact, so that the route opens nothing else. With the route,
+# the chart also creates the controller's NetworkPolicy, which lets in the
+# webhook port from anywhere, and its metrics from the cluster.
+applicationSet:
+  httproute:
+    enabled: true
+    parentRefs:
+      - group: gateway.networking.k8s.io
+        kind: Gateway
+        name: dev-envs
+        namespace: gateway
+        sectionName: argocd
+    rules:
+      - matches:
+          - path:
+              type: Exact
+              value: /api/applicationset-webhook
+        filters:
+          - type: URLRewrite
+            urlRewrite:
+              path:
+                type: ReplaceFullPath
+                replaceFullPath: /api/webhook
 
 # Dex, bundled with Argo CD, logs users in with GitHub. Argo CD can't do it
 # alone, because GitHub doesn't offer OpenID Connect for user logins.
@@ -58,6 +90,14 @@ configs:
     # Only the team's members get past Dex, and they get full access, like
     # the admin account.
     policy.default: role:admin
+  secret:
+    # GitHub signs each webhook with this secret, and Argo CD ignores what
+    # isn't signed with it. Without it, anyone could make Argo CD read the
+    # repository again. This is a reference, filled in from the Secret
+    # argocd-github-webhook below, like the values in dex.config. The
+    # ApplicationSet controller reads it only when it starts: restart it
+    # after you store or change the secret.
+    githubSecret: $argocd-github-webhook:secret
 
 # Copies the OAuth App's credentials and the organization and team names
 # from SSM Parameter Store, like the Cloudflare token. Argo CD only reads
@@ -95,3 +135,24 @@ extraObjects:
         - secretKey: team
           remoteRef:
             key: argocd-github-team
+  # The webhook's secret, in a Secret of its own, so that GitHub login keeps
+  # working on a cluster where nobody has set up the webhook.
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: argocd-github-webhook
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: argocd-github-webhook
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/part-of: argocd
+      data:
+        - secretKey: secret
+          remoteRef:
+            key: argocd-github-webhook-secret
