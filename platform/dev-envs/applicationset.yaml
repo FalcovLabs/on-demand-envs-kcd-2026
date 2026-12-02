@@ -9,9 +9,11 @@
 # or says nothing while scaleToZero.enabledByDefault in values.yaml is true
 # (templates/ writes that default in templatePatch below). Its Application
 # then has a second source, the chart in scale-to-zero/ with
-# apps/<app>/scale-to-zero.yaml: the KEDA resources that start the
-# environment on its first request and stop it when requests stop. Its
-# route goes through the interceptor (interceptor-route.yaml). The app's
+# apps/<app>/scale-to-zero.yaml: the KEDA resources that start and stop the
+# environment. scalingMethod in its app.yaml, or scaleToZero.defaultMethod in
+# values.yaml, says what starts it: requests (onDemand), and then its route
+# goes through the interceptor (interceptor-route.yaml), or a schedule
+# (cron), and then its route goes straight to the app. The app's
 # chart knows nothing about KEDA; only the Application holds both. When the
 # environment stops scaling to zero, the next sync prunes the KEDA
 # resources, and its Deployments get their pod back. Its namespace and
@@ -68,7 +70,7 @@ spec:
         namespace: 'env-{{ .path.basename }}'
       # Kyverno writes the environment's last stop in this ConfigMap
       # (platform/environment-status), which only environments that scale
-      # to zero have. Without this, self-heal would empty it again.
+      # to zero on demand have. Without this, self-heal would empty it again.
       ignoreDifferences:
         - kind: ConfigMap
           name: environment-status
@@ -111,15 +113,22 @@ spec:
     {{- if not (or (kindIs "invalid" (index . "scaleToZero")) (eq (toString (index . "scaleToZero")) "")) }}
     {{- $scaleToZero = eq (toString (index . "scaleToZero")) "enabled" | ternary "enabled" "disabled" }}
     {{- end }}
+    {{- $method := index . "scalingMethod" | default "SCALING_METHOD_DEFAULT" }}
     {{- $host := printf "%s.%s" .path.basename (index .metadata.annotations "domain" | default "localhost") }}
     metadata:
       labels:
         on-demand-dev-envs/scale-to-zero: '{{ $scaleToZero }}'
+        {{- if eq $scaleToZero "enabled" }}
+        on-demand-dev-envs/scaling-method: '{{ $method }}'
+        {{- end }}
     spec:
       syncPolicy:
         managedNamespaceMetadata:
           labels:
             on-demand-dev-envs/scale-to-zero: '{{ $scaleToZero }}'
+            {{- if eq $scaleToZero "enabled" }}
+            on-demand-dev-envs/scaling-method: '{{ $method }}'
+            {{- end }}
       sources:
         - repoURL: '{{ .metadata.annotations.repoURL }}'
           targetRevision: '{{ .metadata.annotations.revision }}'
@@ -127,7 +136,7 @@ spec:
           helm:
             releaseName: '{{ .app }}'
             valueFiles:
-              {{- if eq $scaleToZero "enabled" }}
+              {{- if and (eq $scaleToZero "enabled") (eq $method "onDemand") }}
               - '../../../platform/dev-envs/interceptor-route.yaml'
               {{- end }}
               - '../../../{{ .path.path }}/values.yaml'
@@ -145,6 +154,8 @@ spec:
             valueFiles:
               - '../../../apps/{{ .app }}/scale-to-zero.yaml'
             parameters:
+              - name: method
+                value: '{{ $method }}'
               - name: host
                 value: '{{ $host }}'
         {{- end }}

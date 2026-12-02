@@ -1,3 +1,4 @@
+{{- if eq .Values.method "onDemand" }}
 # The environment's last stop: when it stopped, and what its pods
 # requested. Kyverno writes status.json each time the environment stops
 # (platform/environment-status), and the interceptor serves it at
@@ -13,3 +14,4 @@ metadata:
     http.keda.sh/response-body: "true"
 data:
   status.json: "{}"
+{{- end }}

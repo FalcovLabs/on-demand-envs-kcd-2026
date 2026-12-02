@@ -4,7 +4,7 @@ Scaling dev environments to zero changes how they behave: the first request afte
 
 One boolean switches between the two. Each environment can also say what it wants, whatever the default.
 
-## The two settings
+## The settings
 
 | Setting | Where | Values |
 | --- | --- | --- |
@@ -28,20 +28,36 @@ flowchart LR
 
 The ApplicationSet in `platform/dev-envs/applicationset.yaml` applies the rule. Argo CD can't read `values.yaml`, so the chart in that folder writes the default into it when it renders it.
 
+Two more settings say what starts and stops an environment that scales to zero. They don't change which environments do.
+
+| Setting | Where | Values |
+| --- | --- | --- |
+| The platform's default | `scaleToZero.defaultMethod` in `platform/dev-envs/values.yaml` | `onDemand` (the default) or `cron` |
+| One environment's choice | `scalingMethod` in `envs/<env>/app.yaml` | `onDemand`, `cron`, or no line: the default decides |
+
+| | `onDemand` | `cron` |
+| --- | --- | --- |
+| Starts | on the first request | at the start of the schedule |
+| Stops | when requests stop, after `cooldownPeriod` | at the end of the schedule, after `cooldownPeriod` |
+| A request while stopped | gets the waiting page, and starts it | gets an error, and starts nothing |
+| Runs with nobody using it | a few minutes | the whole schedule |
+| KEDA resources | `InterceptorRoute`, `ScaledObject`s, `ReferenceGrant`, the waiting page | `ScaledObject`s |
+| Route | through the interceptor | straight to the app |
+
 ## What an environment that scales to zero gets
 
-Every environment has one Application, `env-<env>`. For an environment that doesn't scale to zero, it deploys the app's chart and nothing else. For one that does, it also gets:
+Every environment has one Application, `env-<env>`. For an environment that doesn't scale to zero, it deploys the app's chart and nothing else. For one that does, with the method `onDemand`, it also gets:
 
 - a second source, `platform/dev-envs/scale-to-zero/` with `apps/<app>/scale-to-zero.yaml`: the `InterceptorRoute`, a `ScaledObject` per Deployment, the `ReferenceGrant` in `keda`, and the ConfigMaps of the waiting page. Two charts, so the app's chart knows nothing about KEDA;
 - its route through the KEDA HTTP add-on's interceptor: `platform/dev-envs/interceptor-route.yaml` is added to the app's values;
-- the label `on-demand-dev-envs/scale-to-zero=enabled` on its namespace and its Application. Every other environment has `disabled`.
+- the label `on-demand-dev-envs/scale-to-zero=enabled` on its namespace and its Application. Every other environment has `disabled`. An environment that scales to zero also has `on-demand-dev-envs/scaling-method`, `onDemand` or `cron`.
 
 Postgres hibernation and the stop record for the waiting page follow by themselves: both react to KEDA stopping the Deployments, which never happens in an environment that runs all the time.
 
 To see which environments scale to zero:
 
 ```
-kubectl get namespaces -L on-demand-dev-envs/scale-to-zero -l on-demand-dev-envs/environment
+kubectl get namespaces -L on-demand-dev-envs/scale-to-zero -L on-demand-dev-envs/scaling-method -l on-demand-dev-envs/environment
 kubectl -n argocd get applications -L on-demand-dev-envs/scale-to-zero
 ```
 
@@ -71,6 +87,17 @@ Once the pilot environments behave, turn it on by default.
 4. Merge. From then on, every new environment scales to zero unless its `app.yaml` says otherwise.
 
 Who may write `scaleToZero: disabled` is a decision for the platform team, for example through a review rule on `envs/`. Enforcing it with a Kyverno policy on the namespace label is on the README's to-do list.
+
+## From a schedule to on demand
+
+A schedule is a common first step, because nothing changes for a team during working hours. It stops the environment at night and at the weekend, but not while it's idle during the day. To see how much that is, then move the environment to on demand:
+
+1. Set `scaleToZero: enabled` and `scalingMethod: cron` in its `app.yaml`, and push.
+2. During working hours, with nobody using it, run `make idle NAME=<env>`: it shows how long the environment has been running, and when it last got a request. It reads the app's access log, so it doesn't look further back than the start of the pod.
+3. Set `scalingMethod: onDemand`, and push. Argo CD applies it within about 3 minutes; Refresh in its UI makes it look right away. In one sync, it creates the `InterceptorRoute`, changes the trigger of the `ScaledObject`s and moves the route.
+4. With no request, the environment stops within a few minutes. Open it again: the waiting page shows, and it starts.
+
+The other direction, from `onDemand` to `cron`, works the same way. Requests can fail for a few seconds while the route moves.
 
 ## Stopping an environment from scaling to zero
 

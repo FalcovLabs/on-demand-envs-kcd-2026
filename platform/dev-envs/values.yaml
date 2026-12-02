@@ -8,3 +8,8 @@ scaleToZero:
   #          scaleToZero: disabled.
   # docs/scale_to_zero_rollout.md explains when to switch, and how.
   enabledByDefault: false
+  # What starts and stops an environment that scales to zero, when its
+  # app.yaml doesn't say, with scalingMethod: onDemand or scalingMethod: cron.
+  #   onDemand: requests, through the KEDA HTTP add-on.
+  #   cron:     the schedule in scale-to-zero/values.yaml.
+  defaultMethod: onDemand

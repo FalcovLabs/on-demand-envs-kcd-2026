@@ -1,3 +1,4 @@
+{{- if eq .Values.method "onDemand" }}
 # Tells the KEDA HTTP add-on's interceptor which Service gets this host's
 # requests, and counts requests for the ScaledObjects. Named after the
 # Service.
@@ -73,3 +74,4 @@ spec:
       window: {{ .Values.requestRateWindow }}
       # The API server's default, written out for Argo CD as above.
       granularity: 1s
+{{- end }}

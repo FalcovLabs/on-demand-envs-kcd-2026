@@ -1,19 +1,30 @@
-# Values for the scale-to-zero chart. The ApplicationSet sets host;
+# Values for the scale-to-zero chart. The ApplicationSet sets host and method;
 # apps/<app>/scale-to-zero.yaml sets service, port and deployments.
 
 # The host name the environment answers on, the same as its app's
 # HTTPRoute.
 host: ""
 
+# What starts and stops the environment: onDemand (requests) or cron (the
+# schedule below).
+method: onDemand
+
+# The schedule of the cron method: working hours, Monday to Friday. The
+# environment runs from start to end, and stops cooldownPeriod after that.
+cron:
+  timezone: Europe/Zurich
+  start: "0 8 * * 1-5"
+  end: "0 18 * * 1-5"
+
 # The Service that receives the environment's requests, and its port.
 service: ""
 port: 0
 
-# The Deployments that start on the first request and stop together when
-# requests stop.
+# The Deployments that start and stop together.
 deployments: []
 
-# How many seconds a Deployment keeps running after the last request. Set
+# How many seconds a Deployment keeps running after the last request, or
+# after the end of the schedule. Set
 # for the talk, so the audience sees the environment stop. Real use: 600.
 cooldownPeriod: 60
 

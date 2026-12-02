@@ -4,3 +4,6 @@ app: qna-board
 # line, scaleToZero.enabledByDefault in platform/dev-envs/values.yaml
 # decides. docs/scale_to_zero_rollout.md explains both.
 scaleToZero: enabled
+# What starts and stops it: onDemand (requests) or cron (a schedule). The
+# demo starts with cron, and switches to onDemand on stage.
+scalingMethod: cron

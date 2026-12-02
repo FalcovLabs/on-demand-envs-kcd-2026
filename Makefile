@@ -83,7 +83,7 @@ KUSTOMIZATIONS := $(wildcard platform/*/kustomization.yaml platform/eks/*/kustom
 # bundles (versions.env). Locally, the one built into kubectl is enough.
 KUSTOMIZE ?= kubectl kustomize
 
-.PHONY: help state plan up kubeconfig platform argocd-ui env demo-reset destroy local-up hooks lint eks-init
+.PHONY: help state plan up kubeconfig platform argocd-ui env idle demo-reset destroy local-up hooks lint eks-init
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -140,6 +140,10 @@ APP ?= qna-board
 env: ## Add a dev environment to envs/: make env NAME=<env> [APP=<app>], then commit and push it
 	platform/dev-envs/new-env.sh "$(NAME)" "$(APP)"
 
+# Read only.
+idle: ## Show how long a dev environment has run and when it last got a request: make idle NAME=<env>
+	platform/dev-envs/idle.sh "$(NAME)"
+
 demo-reset: ## Scale every dev environment back to zero, ready for stage
 	$(not_implemented)
 
@@ -168,9 +172,11 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	helm lint --quiet $(dir $(wildcard apps/*/chart/Chart.yaml)) --set environment=lint,host=lint.localhost
 	@# host from the ApplicationSet, the rest as in an apps/<app>/scale-to-zero.yaml.
 	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint}
-	@# The dev-envs chart in opt-out mode too: values.yaml sets opt-in.
-	helm lint --quiet platform/dev-envs --set scaleToZero.enabledByDefault=true
-	@# Each environment says enabled, disabled or nothing. One that scales to
+	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint},method=cron
+	@# The dev-envs chart with the other values of its two settings too.
+	helm lint --quiet platform/dev-envs --set scaleToZero.enabledByDefault=true,scaleToZero.defaultMethod=cron
+	@# Each environment says enabled, disabled or nothing, and onDemand, cron
+	@# or nothing for the scaling method. One that scales to
 	@# zero needs an app with a scale-to-zero.yaml, which names its Service
 	@# and Deployments. envs/<env>/scale-to-zero.yaml is from before
 	@# scaleToZero existed, and nothing reads it any more. make env wrote
@@ -181,6 +187,8 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	  for f in $(wildcard envs/*/app.yaml); do \
 	    v=$$(sed -n 's/^scaleToZero: *//p' "$$f" | tr -d "\"'"); app=$$(sed -n 's/^app: *//p' "$$f"); \
 	    case "$$v" in enabled|disabled|"") ;; *) echo "$$f: scaleToZero must be enabled or disabled, got '$$v'" >&2; exit 1;; esac; \
+	    m=$$(sed -n 's/^scalingMethod: *//p' "$$f" | tr -d "\"'"); \
+	    case "$$m" in onDemand|cron|"") ;; *) echo "$$f: scalingMethod must be onDemand or cron, got '$$m'" >&2; exit 1;; esac; \
 	    if [ "$$v" = enabled ] || { [ -z "$$v" ] && [ "$$default" = true ]; }; then \
 	      [ -f "apps/$$app/scale-to-zero.yaml" ] || { echo "$$f: scales to zero, but apps/$$app has no scale-to-zero.yaml. Add one, or set scaleToZero: disabled" >&2; exit 1; }; \
 	    fi; \
@@ -229,11 +237,14 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@# than the InterceptorRoute's would make a sync wait for a hibernated
 	@# Postgres, or for an app that can't start.
 	@set -o pipefail; default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
+	method=$$(sed -nE 's/^  defaultMethod: *(onDemand|cron)$$/\1/p' platform/dev-envs/values.yaml); \
 	for dir in $(dir $(wildcard envs/*/app.yaml)); do \
 	  env=$$(basename "$$dir"); app=$$(sed -n 's/^app: *//p' "$${dir}app.yaml"); v=$$(sed -n 's/^scaleToZero: *//p' "$${dir}app.yaml" | tr -d "\"'"); \
-	  route=""; if [ "$$v" = enabled ] || { [ -z "$$v" ] && [ "$$default" = true ]; }; then route="-f platform/dev-envs/interceptor-route.yaml"; fi; \
+	  m=$$(sed -n 's/^scalingMethod: *//p' "$${dir}app.yaml" | tr -d "\"'"); m=$${m:-$$method}; \
+	  stz=""; route=""; if [ "$$v" = enabled ] || { [ -z "$$v" ] && [ "$$default" = true ]; }; then stz=1; \
+	    if [ "$$m" = onDemand ]; then route="-f platform/dev-envs/interceptor-route.yaml"; fi; fi; \
 	  { helm template "$$app" "apps/$$app/chart" $$route -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" && \
-	    { [ -z "$$route" ] || { echo "---"; helm template scale-to-zero platform/dev-envs/scale-to-zero -f "apps/$$app/scale-to-zero.yaml" --set "host=$$env.lint.localhost"; }; }; } | \
+	    { [ -z "$$stz" ] || { echo "---"; helm template scale-to-zero platform/dev-envs/scale-to-zero -f "apps/$$app/scale-to-zero.yaml" --set "method=$$m,host=$$env.lint.localhost"; }; }; } | \
 	  awk -v env="$$dir" '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
 	    kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
 	    kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \

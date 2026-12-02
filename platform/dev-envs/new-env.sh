@@ -50,6 +50,8 @@ if [[ -f apps/$app/scale-to-zero.yaml ]]; then
 # line, scaleToZero.enabledByDefault in platform/dev-envs/values.yaml
 # decides. docs/scale_to_zero_rollout.md explains both.
 # scaleToZero: enabled
+# What starts and stops it: onDemand (requests) or cron (a schedule).
+# scalingMethod: onDemand
 EOF
   scales="Without a scaleToZero line in app.yaml, it $default."
 else

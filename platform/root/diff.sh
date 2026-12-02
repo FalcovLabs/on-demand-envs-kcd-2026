@@ -124,7 +124,7 @@ domain=dev.example.com
 render() {
   local checkout=$1 dest=$2 app dir name namespace chart archive param domain_values env
   local -a domain_args values_args route_values stz_values
-  local stz_name
+  local stz_name method
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
     "$checkout"/platform/dns/*/app.yaml; do
@@ -207,8 +207,12 @@ render() {
       stz_values=(--values "$dir/scale-to-zero.yaml")
       stz_name=env-$env-scale-to-zero
     elif [[ $(scale_to_zero "$checkout" "$app") == enabled ]]; then
-      stz_values=(--values "$checkout/apps/$chart/scale-to-zero.yaml")
-      route_values=(--values "$checkout/platform/dev-envs/interceptor-route.yaml")
+      method=$(scaling_method "$checkout" "$app")
+      stz_values=(--values "$checkout/apps/$chart/scale-to-zero.yaml" --set "method=$method")
+      # With cron, the route goes straight to the app.
+      if [[ $method == onDemand ]]; then
+        route_values=(--values "$checkout/platform/dev-envs/interceptor-route.yaml")
+      fi
     fi
     echo "Rendering ${dir#"$checkout"/}" >&2
     helm template "$checkout/apps/$chart/chart" \
@@ -245,6 +249,17 @@ scale_to_zero() {
     fi
   fi
   echo "$value"
+}
+
+# scaling_method <checkout> <app.yaml> prints onDemand or cron, the same way.
+# A checkout from before the setting existed only knows onDemand.
+scaling_method() {
+  local value
+  value=$(app_value "$2" scalingMethod | tr -d "\"'")
+  if [[ -z $value ]]; then
+    value=$(sed -n 's/^  defaultMethod: *//p' "$1/platform/dev-envs/values.yaml" 2>/dev/null || true)
+  fi
+  echo "${value:-onDemand}"
 }
 
 # Argo CD passes the cluster's Kubernetes version to Helm. When it syncs the

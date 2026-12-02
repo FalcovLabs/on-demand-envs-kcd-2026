@@ -1,3 +1,4 @@
+{{- if eq .Values.method "onDemand" }}
 # Lets this environment's HTTPRoute send requests to the interceptor's
 # Service, in another namespace. One grant per environment, so adding or
 # removing an environment touches nothing that other environments share.
@@ -15,3 +16,4 @@ spec:
     - group: ""
       kind: Service
       name: keda-add-ons-http-interceptor-proxy
+{{- end }}
