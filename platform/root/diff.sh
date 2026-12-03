@@ -7,11 +7,15 @@
 # It renders, with the commands Argo CD runs (helm template for a chart,
 # kustomize build for a Kustomize folder):
 #   - every Application the ApplicationSet in this folder creates on EKS
-#     with a domain, platform/eks/ and platform/dns/ included;
+#     with a domain and previews of pull requests, platform/eks/,
+#     platform/dns/ and platform/previews/ included;
 #   - every dev environment the ApplicationSet in platform/dev-envs creates
 #     from envs/: the chart in apps/ that its app.yaml names, and, if it
 #     scales to zero, its KEDA resources.
-# Change it together with either ApplicationSet.
+# Change it together with either ApplicationSet. The previews of pull
+# requests (platform/dev-envs/previews.yaml) aren't rendered: they come from
+# GitHub's list of pull requests, not from Git. The previews ApplicationSet
+# itself is, with the rest of platform/dev-envs.
 #
 # It doesn't read the cluster. Argo CD also passes the API versions the
 # cluster serves to Helm, so a chart that checks for one may render a little
@@ -127,7 +131,7 @@ render() {
   local stz_name method
   mkdir -p "$dest"
   for app in "$checkout"/platform/*/app.yaml "$checkout"/platform/eks/*/app.yaml \
-    "$checkout"/platform/dns/*/app.yaml; do
+    "$checkout"/platform/dns/*/app.yaml "$checkout"/platform/previews/*/app.yaml; do
     [[ -f $app ]] || continue
     dir=$(dirname "$app")
     name=$(basename "$dir")
@@ -339,7 +343,7 @@ fi
       echo
     fi
   fi
-  echo "<sub>Rendered from Git as the ApplicationSets in \`platform/root\` and \`platform/dev-envs\` would on EKS with the domain \`$domain\`, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
+  echo "<sub>Rendered from Git as the ApplicationSets in \`platform/root\` and \`platform/dev-envs\` would on EKS with the domain \`$domain\` and previews of pull requests, with Helm $(helm version --template '{{.Version}}') and $kustomize_version. The cluster isn't read, so changes made outside Git don't show here.</sub>"
 } >"$out/comment.md"
 
 echo "Wrote $out/comment.md and $out/full.diff" >&2

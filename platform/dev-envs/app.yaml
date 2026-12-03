@@ -1,6 +1,7 @@
-# The ApplicationSet for dev environments: applicationset.yaml turns every
+# The ApplicationSets for dev environments: applicationset.yaml turns every
 # envs/<env>/app.yaml into the environment's Application, with the KEDA
-# resources from scale-to-zero/ when it scales to zero. No chart named:
-# this folder is our own chart, which deploys that file with the default
+# resources from scale-to-zero/ when it scales to zero, and previews.yaml
+# turns every pull request with the label preview into one. No chart named:
+# this folder is our own chart, which deploys both files, with the default
 # from values.yaml filled in.
 namespace: argocd

@@ -19,14 +19,14 @@ spec:
     spec:
       containers:
         - name: backend
-          image: {{ .Values.imageRegistry }}/qna-board-backend:{{ .Chart.AppVersion }}
+          image: {{ .Values.imageRegistry }}/qna-board-backend:{{ include "qna-board.imageTag" . }}
           env:
             # Shown on the page, so the audience sees which environment
             # answered.
             - name: APP_ENV
               value: {{ required "environment is set by the ApplicationSet in platform/dev-envs" .Values.environment | quote }}
             - name: IMAGE_TAG
-              value: {{ .Chart.AppVersion | quote }}
+              value: {{ include "qna-board.imageTag" . | quote }}
             # CloudNativePG writes this Secret for the database's owner.
             - name: DATABASE_URL
               valueFrom:

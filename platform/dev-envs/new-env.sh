@@ -22,6 +22,12 @@ if [[ ! $name =~ ^[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?$ ]]; then
   exit 1
 fi
 
+# Previews of pull requests (previews.yaml) take the names pr-<number>.
+if [[ $name == pr-[0-9]* ]]; then
+  echo "pr-<number> is the name of a pull request's preview: pick another name" >&2
+  exit 1
+fi
+
 if [[ -z $app || ! -f apps/$app/chart/Chart.yaml ]]; then
   echo "APP must name a folder in apps/ that has a chart/. Found: $(cd apps && ls -d */chart 2>/dev/null | cut -d/ -f1 | tr '\n' ' ')" >&2
   exit 1

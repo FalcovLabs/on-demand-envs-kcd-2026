@@ -28,8 +28,9 @@ platform/             everything Argo CD deploys, one folder per component
   environment-status/ a Kyverno policy that records when each environment stopped,
                       for the waiting page
   gateway/            the Gateway every environment is reached through, and its certificate
-  dev-envs/           the ApplicationSet that turns each folder in envs/ into a dev environment,
-                      and scale-to-zero/, the KEDA resources that start and stop one
+  dev-envs/           the ApplicationSets that turn each folder in envs/, and each pull request
+                      with the label preview, into a dev environment, and scale-to-zero/,
+                      the KEDA resources that start and stop one
   eks/                components that only run on EKS
     cilium/           pod network and Gateway
     karpenter/        starts and removes nodes for dev environments
@@ -39,6 +40,8 @@ platform/             everything Argo CD deploys, one folder per component
     cert-manager/     gets the wildcard certificate from Let's Encrypt
     cloudflare/       the Cloudflare API token and the Let's Encrypt issuers
     external-dns/     points *.<domain> at the Gateway's load balancer
+  previews/           components for previews of pull requests, on EKS only
+    previews-github-token/ the GitHub token Argo CD lists pull requests with
 apps/                 the apps a dev environment can run, one folder each, with a chart/
   qna-board/          the demo app: a Q&A board for talks
     backend/          REST API in Go, which stores the questions in Postgres
@@ -49,7 +52,8 @@ docs/                 how some parts work in more detail, such as the waiting pa
 envs/                 one folder per dev environment: the app it runs, whether it scales
                       to zero, and its values
 .github/workflows/    the pull request check that comments with what Argo CD would deploy,
-                      make lint on every pull request, and the build of the demo app's images
+                      make lint on every pull request, and the builds of the demo app's images,
+                      for releases and for previews of pull requests
 .githooks/            the check make hooks runs before each commit
 .claude/settings.json commands Claude Code refuses to run here
 AGENTS.md             instructions for coding agents
@@ -70,7 +74,7 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
 
 ## How Argo CD finds components
 
-- Every folder under `platform/` that has an `app.yaml` becomes one Argo CD Application, named after the folder. Folders under `platform/eks/` are only deployed on EKS, and folders under `platform/dns/` only on EKS with a domain (`DOMAIN` in `local.mk`).
+- Every folder under `platform/` that has an `app.yaml` becomes one Argo CD Application, named after the folder. Folders under `platform/eks/` are only deployed on EKS, folders under `platform/dns/` only on EKS with a domain (`DOMAIN` in `local.mk`), and folders under `platform/previews/` only on EKS with previews of pull requests (`PREVIEWS=true` in `local.mk`).
 - `app.yaml` says what to deploy. Either a public Helm chart, with its values in `values.yaml` next to it:
   ```yaml
   chart: karpenter
@@ -81,7 +85,7 @@ After their first install, Argo CD also manages Cilium and the Gateway API CRDs.
   Or no chart: the folder itself is deployed, as a Helm chart or with a `kustomization.yaml`.
 - A component takes values only from its own folder, with one exception: the cluster's domain. A chart that needs it names the Helm value in its `app.yaml`, for example `domainParameter: domain` in `platform/gateway`, and gets the domain there when the cluster has one. `domainPrefix: argocd.` puts a name in front of it, as in `argocd.<domain>`. A public chart can also name a second values file with `domainValues`, which Argo CD reads only on a cluster with a domain.
 - Argo CD reads Git, not your disk: a change reaches the cluster only after you push.
-- The repository, branch and domain are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`). Run it again after changing one of them.
+- The repository, branch, domain and whether there are previews are not in Git. `make platform` stores them in the cluster (Secret `argocd/in-cluster`). Run it again after changing one of them.
 
 ## Getting started
 
@@ -177,6 +181,31 @@ Argo CD looks for new commits about every 3 minutes. With a domain, GitHub can t
 
 To change the secret: step 1 with `--overwrite` on `put-parameter`, step 2, then the new secret on both webhooks in the repository's settings.
 
+### Previews of pull requests (optional)
+
+Each open pull request with the label `preview` can get its own dev environment, `pr-<number>`, on `https://pr-<number>.<domain>`. It always scales to zero on demand, never on a schedule: it starts on the first request and stops when nobody uses it. A new commit on the pull request updates it. Removing the label, or closing or merging the pull request, deletes it, database included.
+
+Only the images come from the pull request. `.github/workflows/qna-board-preview.yaml` builds both from the pull request's last commit and pushes them, tagged with that commit, then comments on the pull request. The ApplicationSet in `platform/dev-envs/previews.yaml` deploys them with the chart from the branch the cluster deploys, not from the pull request: a chart from a pull request could deploy anything in the cluster. A change to the chart shows in the pull request's Argo CD diff comment instead. A pull request from a fork gets no preview, because its workflow can't push images.
+
+Previews run on EKS only, from a repository on GitHub. You need admin rights on the repository.
+
+1. On GitHub, create a fine-grained token with access to this repository only, and one permission: Pull requests, read-only. Argo CD lists the pull requests with it. Store it in SSM Parameter Store, next to the Cloudflare token:
+   ```
+   read -rs TOKEN
+   aws ssm put-parameter --region eu-central-1 --type SecureString \
+     --name /on-demand-dev-envs/github-previews-token --value "$TOKEN"
+   unset TOKEN
+   ```
+2. Set `PREVIEWS=true` in `local.mk`, then run `make platform`. Argo CD then deploys `platform/previews/`, and External Secrets copies the token into the Secret `argocd/github-previews`: `kubectl -n argocd get externalsecret github-previews` shows when it has. `make platform` reads the repository's owner and name from `GIT_REPO_URL`; write the owner as GitHub does, capitals included, or the ApplicationSet controller ignores the webhook of step 4.
+3. Create the label on the repository:
+   ```
+   gh label create preview --description "Deploy a preview of this pull request"
+   ```
+4. With a domain and the webhooks of "Deploy each push at once", tell the ApplicationSet controller about pull requests too, so that a new label or commit reaches the cluster within seconds rather than at its next check, every 3 minutes. In the repository's settings, under Webhooks, edit the one that goes to `/api/applicationset-webhook`, and add the "Pull requests" event to "Pushes".
+5. The workflow pushes the images to the same packages as the release images, which must be public (see "Publish the demo app's images" below).
+
+Running `make platform` without `PREVIEWS=true` deletes every preview. Each preview keeps its database's volume, which bills even while the preview is stopped, until the pull request is closed.
+
 ## Everyday work
 
 - Run `make lint` before you push. CI runs it on every pull request too. Besides formatting and validation, it checks that every version is exact, that the ApplicationSets keep the settings that stop them from deleting Applications, and that no file contains an AWS account ID or the domain in your `local.mk`.
@@ -205,9 +234,11 @@ To change the secret: step 1 with `--overwrite` on `put-parameter`, step 2, then
 
 **Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, which `platform/dev-envs/interceptor-route.yaml` sets, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. Without it, its environments must say `scaleToZero: disabled`; `make lint` checks it. Then `make env NAME=<env> APP=<app>`.
 
+**Preview a pull request:** with previews set up (see "Previews of pull requests" above), add the label `preview` to a pull request from a branch of this repository. Once its images are pushed, a comment on the pull request says so, and the preview answers on `https://pr-<number>.<domain>`, behind the waiting page while it starts. While a preview runs, a new commit can reach it before its images are pushed: the new pod waits for them, and the old one keeps answering. Remove the label, or close the pull request, to delete the preview. Previews take the names `pr-<number>`, so `make env` and `make lint` refuse them in `envs/`.
+
 **Remove a dev environment** (not tested yet): as for a component, delete `envs/<name>/` and push, then delete the Application `env-<name>` in the Argo CD UI with a cascading propagation policy. Argo CD deletes everything it deployed, the database and its volume included. The empty namespace `env-<name>` stays: Argo CD created it, but doesn't delete it with the Application.
 
-**Publish the demo app's images:** a pull request that changes `apps/qna-board/` builds both images for `linux/amd64` and `linux/arm64`, without pushing them. Once it's merged, push a tag:
+**Publish the demo app's images:** a pull request that changes `apps/qna-board/` builds both images for `linux/amd64` and `linux/arm64`, without pushing them. A pull request with the label `preview` pushes them too, tagged with its last commit, for its preview. Once it's merged, push a tag:
 ```
 git tag qna-board-v1.0.0
 git push origin qna-board-v1.0.0
@@ -254,12 +285,13 @@ The scaling timings are set for the talk, so the audience sees an environment st
 - **Cilium is the network of the whole cluster.** Argo CD applies Cilium changes by itself, one node at a time, so review them closely.
 - **Don't touch the `cilium` and `gateway-api-crds` Helm releases.** They describe the first install, not what runs now. Never run `helm upgrade`, `rollback` or `uninstall` on them, and don't delete them.
 - **Keep the two `syncPolicy` settings at the top of `platform/root/applicationset.yaml`.** They stop the ApplicationSet from deleting Applications and their workloads.
+- **The previews ApplicationSet deletes previews, databases included.** It is the only one that deletes Applications: when a pull request loses its label or is closed, and when `make platform` runs without `PREVIEWS=true`. Keep it to previews only, in `platform/dev-envs/previews.yaml`.
 - **An environment can start with its Postgres still hibernated.** If CloudNativePG's operator or Kyverno's admission controller is down at the moment KEDA starts or stops an environment, the hibernation annotation doesn't change, and Kyverno stops retrying after a few seconds. Postgres keeps its state until the next start or stop, so after a missed start, `/api` fails until traffic stops for the cooldown and comes back. To wake it by hand: `kubectl annotate cluster qna-board-db -n env-<name> --overwrite cnpg.io/hibernation=off`.
 - **If Argo CD itself breaks,** it can't repair itself from Git. The top of `platform/argocd/bootstrap.sh` explains how to reinstall it.
 
 ## Tear down
 
-`make destroy` deletes the dev environments, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. With a domain, it also waits until ExternalDNS has deleted the `*.<domain>` record. The S3 state bucket and the Cloudflare token in SSM stay. It hasn't been tested end to end yet.
+`make destroy` deletes the dev environments, previews included, the nodes Karpenter started, the load balancers and the volumes, and then the cluster. With a domain, it also waits until ExternalDNS has deleted the `*.<domain>` record. The S3 state bucket and the Cloudflare token in SSM stay. It hasn't been tested end to end yet.
 
 ## To do
 

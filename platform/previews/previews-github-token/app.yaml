@@ -1,0 +1,6 @@
+# The GitHub token the previews ApplicationSet
+# (platform/dev-envs/previews.yaml) lists pull requests with, copied from
+# SSM Parameter Store. Deployed only on EKS with PREVIEWS=true.
+#
+# No chart named: this folder is a Kustomize file.
+namespace: argocd

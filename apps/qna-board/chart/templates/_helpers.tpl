@@ -12,3 +12,8 @@ helm.sh/chart: {{ $root.Chart.Name }}-{{ $root.Chart.Version }}
 app.kubernetes.io/name: qna-board
 app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
+
+{{- /* The tag of both images: imageTag, or else the chart's appVersion. */ -}}
+{{- define "qna-board.imageTag" -}}
+{{ .Values.imageTag | default .Chart.AppVersion }}
+{{- end -}}

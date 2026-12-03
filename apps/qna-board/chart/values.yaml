@@ -35,6 +35,12 @@ route:
 # sets its own registry here.
 imageRegistry: ghcr.io/falcovlabs
 
+# The tag of both images. Empty: the chart's appVersion. The preview of a
+# pull request (platform/dev-envs/previews.yaml) sets the commit that
+# .github/workflows/qna-board-preview.yaml built its images from, and
+# imageRegistry to the repository owner's registry.
+imageTag: ""
+
 frontend:
   # Seconds an init container waits before the frontend starts, to make a
   # start slower on purpose, for example to see the waiting page. 0 adds

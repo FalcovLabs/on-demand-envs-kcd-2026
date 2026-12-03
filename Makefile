@@ -33,6 +33,13 @@ GIT_REVISION ?= $(shell git rev-parse --abbrev-ref HEAD)
 # Without it, the components in platform/dns/ aren't deployed.
 DOMAIN ?=
 
+# true deploys a preview of every pull request with the label preview, on
+# EKS, from a repository on GitHub (platform/dev-envs/previews.yaml). Like
+# the domain, make platform writes it in the cluster. Without it, the
+# components in platform/previews/ aren't deployed, and there are no
+# previews.
+PREVIEWS ?= false
+
 # Each cluster gets its own kubeconfig inside the repo (gitignored), so a
 # command meant for kind can't reach EKS, and ~/.kube/config is never changed.
 # Override on the command line: make argocd-ui CLUSTER=kind
@@ -77,11 +84,26 @@ check_value = v=$$(sed -n 's|^[ -]*$(2): *||p' $(1) | sort -u); \
 not_implemented = @echo "make $@: not implemented yet" >&2; exit 1
 
 # What make lint checks.
-PLATFORM_APPS := $(wildcard platform/*/app.yaml platform/eks/*/app.yaml platform/dns/*/app.yaml)
-KUSTOMIZATIONS := $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml)
+PLATFORM_APPS := $(wildcard platform/*/app.yaml platform/eks/*/app.yaml platform/dns/*/app.yaml platform/previews/*/app.yaml)
+KUSTOMIZATIONS := $(wildcard platform/*/kustomization.yaml platform/eks/*/kustomization.yaml platform/dns/*/kustomization.yaml platform/previews/*/kustomization.yaml)
 # The pull request workflow sets it to the kustomize release Argo CD
 # bundles (versions.env). Locally, the one built into kubectl is enough.
 KUSTOMIZE ?= kubectl kustomize
+
+# The checks on an environment's manifests as Argo CD renders them, an awk
+# program that reads them on its input. env names the environment in its
+# messages. With a replicas field, self-heal would undo the count KEDA sets.
+# CNPG rejects 0 instances: Postgres scales to zero by hibernation instead,
+# and with the hibernation annotation in the chart, self-heal would undo the
+# value the policy in platform/postgres-hibernation sets. A sync wave other
+# than the InterceptorRoute's would make a sync wait for a hibernated
+# Postgres, or for an app that can't start.
+RENDERED_CHECKS = '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
+  kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
+  kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
+  /argocd\.argoproj\.io\/sync-wave:/ && !(kind == "InterceptorRoute" && /"-1"/) { print env ": a " kind " sets a sync wave" > "/dev/stderr"; bad = 1 } \
+  kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
+  END { exit bad }'
 
 .PHONY: help state plan up kubeconfig platform argocd-ui env idle demo-reset destroy local-up hooks lint eks-init
 
@@ -121,7 +143,7 @@ kubeconfig: ## Write the EKS cluster's kubeconfig to .kube/eks
 # example main after a merge.
 platform: ## Install Argo CD, which then manages itself and the platform from Git
 	GIT_REPO_URL=$(GIT_REPO_URL) GIT_REVISION=$(GIT_REVISION) \
-	  EKS=$(if $(filter eks,$(CLUSTER)),true,false) DOMAIN=$(DOMAIN) \
+	  EKS=$(if $(filter eks,$(CLUSTER)),true,false) DOMAIN=$(DOMAIN) PREVIEWS=$(PREVIEWS) \
 	  platform/argocd/bootstrap.sh
 	@echo "Argo CD deploys from $(GIT_REPO_URL) at $(GIT_REVISION). See it with: make argocd-ui"
 
@@ -167,7 +189,7 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	$(TOFU) fmt -check -recursive infra
 	$(EKS_TOFU) init -backend=false -input=false >/dev/null
 	$(EKS_TOFU) validate
-	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml))
+	helm lint --quiet infra/eks/charts/* $(dir $(wildcard platform/*/Chart.yaml platform/eks/*/Chart.yaml platform/dns/*/Chart.yaml platform/previews/*/Chart.yaml))
 	@# The ApplicationSet in platform/dev-envs sets these two values.
 	helm lint --quiet $(dir $(wildcard apps/*/chart/Chart.yaml)) --set environment=lint,host=lint.localhost
 	@# host from the ApplicationSet, the rest as in an apps/<app>/scale-to-zero.yaml.
@@ -185,6 +207,7 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
 	  [ -n "$$default" ] || { echo "platform/dev-envs/values.yaml: scaleToZero.enabledByDefault must be true or false" >&2; exit 1; }; \
 	  for f in $(wildcard envs/*/app.yaml); do \
+	    case "$$f" in envs/pr-[0-9]*) echo "$$f: pr-<number> is the name of a pull request's preview (platform/dev-envs/previews.yaml). Rename the folder" >&2; exit 1;; esac; \
 	    v=$$(sed -n 's/^scaleToZero: *//p' "$$f" | tr -d "\"'"); app=$$(sed -n 's/^app: *//p' "$$f"); \
 	    case "$$v" in enabled|disabled|"") ;; *) echo "$$f: scaleToZero must be enabled or disabled, got '$$v'" >&2; exit 1;; esac; \
 	    m=$$(sed -n 's/^scalingMethod: *//p' "$$f" | tr -d "\"'"); \
@@ -220,8 +243,10 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@# EKS Auto Mode doesn't support another CNI, and it hides Karpenter.
 	@! grep -Hn 'compute_config' infra/eks/*.tf || { echo "EKS Auto Mode (compute_config) isn't used here: Cilium and Karpenter replace it." >&2; exit 1; }
 	@# Without these two settings, an ApplicationSet that briefly generates
-	@# nothing deletes every Application and what it deployed.
-	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
+	@# nothing deletes every Application and what it deployed. The one
+	@# exception is the previews ApplicationSet: it must delete the preview
+	@# of a closed pull request, and creates nothing but previews.
+	@for f in $$(grep -rl '^kind: ApplicationSet' platform | grep -vx platform/dev-envs/previews.yaml); do \
 	  grep -qE '^ +applicationsSync: create-update$$' "$$f" && grep -qE '^ +preserveResourcesOnDeletion: true$$' "$$f" || \
 	  { echo "$$f: needs applicationsSync: create-update and preserveResourcesOnDeletion: true" >&2; exit 1; }; done
 	@# Without this, an ApplicationSet turns automated sync back on when
@@ -229,13 +254,7 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
 	  grep -qE '^ +- /spec/syncPolicy/automated$$' "$$f" || \
 	  { echo "$$f: needs ignoreApplicationDifferences on /spec/syncPolicy/automated" >&2; exit 1; }; done
-	@# Each dev environment as Argo CD renders it. With a replicas field,
-	@# self-heal would undo the count KEDA sets. CNPG rejects 0 instances:
-	@# Postgres scales to zero by hibernation instead, and with the
-	@# hibernation annotation in the chart, self-heal would undo the value
-	@# the policy in platform/postgres-hibernation sets. A sync wave other
-	@# than the InterceptorRoute's would make a sync wait for a hibernated
-	@# Postgres, or for an app that can't start.
+	@# Each dev environment as Argo CD renders it (RENDERED_CHECKS above).
 	@set -o pipefail; default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
 	method=$$(sed -nE 's/^  defaultMethod: *(onDemand|cron)$$/\1/p' platform/dev-envs/values.yaml); \
 	for dir in $(dir $(wildcard envs/*/app.yaml)); do \
@@ -245,13 +264,25 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	    if [ "$$m" = onDemand ]; then route="-f platform/dev-envs/interceptor-route.yaml"; fi; fi; \
 	  { helm template "$$app" "apps/$$app/chart" $$route -f "$${dir}values.yaml" --set "environment=$$env,host=$$env.lint.localhost" && \
 	    { [ -z "$$stz" ] || { echo "---"; helm template scale-to-zero platform/dev-envs/scale-to-zero -f "apps/$$app/scale-to-zero.yaml" --set "method=$$m,host=$$env.lint.localhost"; }; }; } | \
-	  awk -v env="$$dir" '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
-	    kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
-	    kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
-	    /argocd\.argoproj\.io\/sync-wave:/ && !(kind == "InterceptorRoute" && /"-1"/) { print env ": a " kind " sets a sync wave" > "/dev/stderr"; bad = 1 } \
-	    kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
-	    END { exit bad }' || exit 1; \
+	  awk -v env="$$dir" $(RENDERED_CHECKS) || exit 1; \
 	done
+	@# A preview of a pull request as Argo CD renders it: the app that
+	@# previews.yaml names, which must be able to scale to zero, on demand,
+	@# with the route through the interceptor and no values of its own.
+	@set -o pipefail; f=platform/dev-envs/previews.yaml; \
+	  app=$$(sed -n 's|^ *path: apps/\(.*\)/chart$$|\1|p' "$$f"); \
+	  stz=$$(sed -n 's|^ *- \.\./\.\./\.\./apps/\(.*\)/scale-to-zero\.yaml$$|\1|p' "$$f"); \
+	  [ -n "$$app" ] && [ "$$app" = "$$stz" ] || { echo "$$f: the chart and scale-to-zero.yaml must be from the same app in apps/, got '$$app' and '$$stz'" >&2; exit 1; }; \
+	  [ -f "apps/$$app/scale-to-zero.yaml" ] || { echo "$$f: previews scale to zero, but apps/$$app has no scale-to-zero.yaml" >&2; exit 1; }; \
+	  { helm template "$$app" "apps/$$app/chart" -f platform/dev-envs/interceptor-route.yaml --set "environment=pr-1,host=pr-1.lint.localhost,imageTag=lint" && \
+	    echo "---" && helm template scale-to-zero platform/dev-envs/scale-to-zero -f "apps/$$app/scale-to-zero.yaml" --set "method=onDemand,host=pr-1.lint.localhost"; } | \
+	  awk -v env="$$f" $(RENDERED_CHECKS)
+	@# The previews ApplicationSet deploys the pull requests with a label,
+	@# and the workflow builds their images for the same label. With two
+	@# different labels, a preview would wait for images that are never built.
+	@label=$$(awk 'list && /^ +- / { sub(/^ +- */, ""); print } { list = /^ +labels:$$/ }' platform/dev-envs/previews.yaml); \
+	  used=$$(grep -oE "(labels\.\*\.name, |label\.name == )'[^']*'" .github/workflows/qna-board-preview.yaml | sed "s/.*'\(.*\)'/\1/" | sort -u); \
+	  [ -n "$$label" ] && [ "$$used" = "$$label" ] || { echo ".github/workflows/qna-board-preview.yaml: builds images for the label '$$(echo $$used)', but platform/dev-envs/previews.yaml deploys '$$label'" >&2; exit 1; }
 	@DOMAIN='$(DOMAIN)' .githooks/check-private.sh
 	@$(call check_value,platform/eks/karpenter/values.yaml,clusterName,$(CLUSTER_NAME))
 	@$(call check_value,platform/eks/karpenter/values.yaml,interruptionQueue,$(CLUSTER_NAME)-karpenter)

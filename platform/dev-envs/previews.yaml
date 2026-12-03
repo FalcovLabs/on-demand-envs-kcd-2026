@@ -1,0 +1,155 @@
+# Creates one Argo CD Application per open pull request with the label
+# preview, on clusters where make platform turned previews on (PREVIEWS=true,
+# on EKS). Pull request 42 gives the Application env-pr-42, which deploys
+# qna-board in the namespace env-pr-42, on pr-42.<domain>. A preview is a
+# dev environment like those from envs/, built the same way as in
+# applicationset.yaml, and it always scales to zero, on demand: its
+# Application has the second source scale-to-zero/ with the method onDemand,
+# and its route goes through the interceptor. A schedule would run previews
+# that nobody opens.
+#
+# Only the images come from the pull request:
+# .github/workflows/qna-board-preview.yaml builds them from the pull
+# request's last commit, and tags them with that commit, which the
+# generator gives as head_sha. The chart, its values and the KEDA resources
+# come from the branch the cluster deploys, like everything else. A chart
+# from the pull request would let anyone who gets the label on one deploy
+# any resource anywhere in the cluster, with Argo CD's rights. A change to a
+# chart shows in the pull request's Argo CD diff comment instead.
+#
+# The ApplicationSet controller lists the repository's open pull requests
+# with GitHub's API, with the token in the Secret github-previews
+# (platform/previews/previews-github-token). It asks again every
+# requeueAfterSeconds, and at once when GitHub's webhook tells it about a
+# pull request (README, "Previews of pull requests").
+#
+# Keep the template in step with applicationset.yaml. platform/root/diff.sh
+# renders this ApplicationSet, but not the previews, which come from GitHub,
+# not from Git.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: previews
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  # Unlike every other ApplicationSet, this one deletes Applications, and
+  # what they deployed: when a pull request is closed or loses its label,
+  # its preview goes, database included. It creates nothing but previews,
+  # so even an empty list from GitHub can only delete previews. make lint
+  # allows this in this file only.
+  syncPolicy:
+    applicationsSync: sync
+    preserveResourcesOnDeletion: false
+  # As in applicationset.yaml: turning off automated sync on one Application
+  # by hand isn't undone.
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /spec/syncPolicy/automated
+  generators:
+    - matrix:
+        generators:
+          # make platform sets the label, and the repository's owner and
+          # name on GitHub, which it reads from GIT_REPO_URL.
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  previews: "true"
+          - pullRequest:
+              github:
+                owner: '{{ .metadata.annotations.githubOwner }}'
+                repo: '{{ .metadata.annotations.githubRepo }}'
+                tokenRef:
+                  secretName: github-previews
+                  key: token
+                # .github/workflows/qna-board-preview.yaml builds the images
+                # of pull requests with the same label. make lint checks
+                # that both name the same one.
+                labels:
+                  - preview
+              # How long a new label or a new commit can take to reach the
+              # cluster when GitHub's webhook doesn't arrive. Each check is
+              # one request to GitHub's API.
+              requeueAfterSeconds: 180
+  # The sources are in templatePatch below, with the host name.
+  template:
+    metadata:
+      name: 'env-pr-{{ .number }}'
+      labels:
+        on-demand-dev-envs/scale-to-zero: enabled
+        on-demand-dev-envs/scaling-method: onDemand
+        on-demand-dev-envs/pull-request: '{{ .number }}'
+    spec:
+      project: default
+      destination:
+        server: '{{ .server }}'
+        namespace: 'env-pr-{{ .number }}'
+      # As in applicationset.yaml: Kyverno writes the environment's last
+      # stop in this ConfigMap.
+      ignoreDifferences:
+        - kind: ConfigMap
+          name: environment-status
+          jsonPointers:
+            - /data
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        # The Gateway, the Kyverno policies and make destroy find every
+        # environment by the first label, previews included.
+        managedNamespaceMetadata:
+          labels:
+            on-demand-dev-envs/environment: 'pr-{{ .number }}'
+            on-demand-dev-envs/scale-to-zero: enabled
+            on-demand-dev-envs/scaling-method: onDemand
+            on-demand-dev-envs/pull-request: '{{ .number }}'
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          - SkipDryRunOnMissingResource=true
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m
+  # index, because missingkey=error rejects .metadata.annotations.domain on
+  # a cluster without a domain. The images are in the registry of the
+  # repository's owner, where the workflow pushes them, under the commit
+  # they were built from.
+  templatePatch: |
+    {{- $env := printf "pr-%v" .number }}
+    {{- $host := printf "%s.%s" $env (index .metadata.annotations "domain" | default "localhost") }}
+    spec:
+      sources:
+        - repoURL: '{{ .metadata.annotations.repoURL }}'
+          targetRevision: '{{ .metadata.annotations.revision }}'
+          path: apps/qna-board/chart
+          helm:
+            releaseName: qna-board
+            valueFiles:
+              - ../../../platform/dev-envs/interceptor-route.yaml
+            parameters:
+              - name: environment
+                value: '{{ $env }}'
+              - name: host
+                value: '{{ $host }}'
+              - name: imageRegistry
+                value: 'ghcr.io/{{ lower .metadata.annotations.githubOwner }}'
+              - name: imageTag
+                value: '{{ .head_sha }}'
+        - repoURL: '{{ .metadata.annotations.repoURL }}'
+          targetRevision: '{{ .metadata.annotations.revision }}'
+          path: platform/dev-envs/scale-to-zero
+          helm:
+            releaseName: scale-to-zero
+            valueFiles:
+              - ../../../apps/qna-board/scale-to-zero.yaml
+            parameters:
+              - name: method
+                value: onDemand
+              - name: host
+                value: '{{ $host }}'

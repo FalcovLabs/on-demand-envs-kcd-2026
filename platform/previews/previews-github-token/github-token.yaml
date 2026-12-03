@@ -1,0 +1,26 @@
+# The token the previews ApplicationSet reads the repository's pull requests
+# with, copied from the SSM parameter /<cluster name>/github-previews-token
+# into the Secret github-previews. Without a token, GitHub allows few
+# requests per hour, and none to a private repository.
+#
+# A fine-grained token for the repository Argo CD deploys only, with
+# "Pull requests: read-only" and nothing else.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: github-previews
+  namespace: argocd
+spec:
+  # How often the parameter is read again, so a new token reaches the
+  # Secret without anyone running a command.
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-parameter-store
+  target:
+    name: github-previews
+  data:
+    - secretKey: token
+      remoteRef:
+        # The store adds the /<cluster name>/ prefix.
+        key: github-previews-token

@@ -15,3 +15,9 @@ AWS_PROFILE=my-profile
 # Domain of the dev environments on EKS: an environment named alice answers
 # on alice.dev.example.com. Optional; run make platform after changing it.
 # DOMAIN=dev.example.com
+
+# Deploy a preview of each pull request with the label preview, on EKS. It
+# needs a GitHub token in SSM Parameter Store: see "Previews of pull
+# requests" in the README. Run make platform after changing it. Turning it
+# off deletes every preview.
+# PREVIEWS=true

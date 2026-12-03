@@ -5,16 +5,16 @@
 # once. From then on Argo CD manages everything from Git.
 #
 # It also writes what differs between clusters (repository, revision, EKS
-# or not, domain) on Argo CD's cluster Secret, where the ApplicationSet
-# reads it. Run it again to change it, for example to deploy main after a
-# merge.
+# or not, domain, previews of pull requests or not) on Argo CD's cluster
+# Secret, where the ApplicationSets read it. Run it again to change it, for
+# example to deploy main after a merge.
 #
 # If a broken change stops Argo CD, it can't fix itself from Git. Delete the
 # argocd Application (its resources stay) and run this again to reinstall
 # Argo CD from your checkout.
 #
 # make platform runs it. Reads KUBECONFIG, GIT_REPO_URL, GIT_REVISION, EKS
-# and, optionally, DOMAIN from the environment.
+# and, optionally, DOMAIN and PREVIEWS from the environment.
 
 set -euo pipefail
 
@@ -39,6 +39,32 @@ if [[ "$EKS" == false && -n "$domain" ]]; then
   domain=""
 fi
 dns=$([[ -n "$domain" ]] && echo true || echo false)
+
+# Previews of pull requests (platform/dev-envs/previews.yaml) only run on
+# EKS, where External Secrets copies the GitHub token they need from SSM
+# (platform/previews/). The previews label turns both on. The ApplicationSet
+# lists the pull requests of the repository Argo CD deploys, so it must be
+# on GitHub. Turning previews off deletes every preview, database included.
+previews=${PREVIEWS:-false}
+github_owner=""
+github_repo=""
+if [[ "$previews" != true && "$previews" != false ]]; then
+  echo "PREVIEWS must be true or false, not '$previews'" >&2
+  exit 1
+fi
+if [[ "$EKS" == false && "$previews" == true ]]; then
+  echo "PREVIEWS is ignored on kind." >&2
+  previews=false
+fi
+github='^https://github\.com/([^/]+)/([^/]+)$'
+if [[ "$previews" == true ]]; then
+  if [[ ! "$GIT_REPO_URL" =~ $github ]]; then
+    echo "PREVIEWS needs a repository on GitHub, such as https://github.com/<owner>/<repo>.git, not '$GIT_REPO_URL'" >&2
+    exit 1
+  fi
+  github_owner=${BASH_REMATCH[1]}
+  github_repo=${BASH_REMATCH[2]%.git}
+fi
 
 dir=$(cd "$(dirname "$0")" && pwd)
 platform=$(dirname "$dir")
@@ -83,7 +109,7 @@ fi
 
 # The cluster Argo CD runs in. Argo CD uses its own service account for this
 # address, so the Secret holds no credentials, only where to deploy from.
-echo "Cluster settings: $GIT_REPO_URL at $GIT_REVISION, eks=$EKS, domain=${domain:-none}"
+echo "Cluster settings: $GIT_REPO_URL at $GIT_REVISION, eks=$EKS, domain=${domain:-none}, previews=$previews"
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Secret
@@ -94,10 +120,13 @@ metadata:
     argocd.argoproj.io/secret-type: cluster
     eks: "$EKS"
     dns: "$dns"
+    previews: "$previews"
   annotations:
     repoURL: "$GIT_REPO_URL"
     revision: "$GIT_REVISION"
     domain: "$domain"
+    githubOwner: "$github_owner"
+    githubRepo: "$github_repo"
 stringData:
   name: in-cluster
   server: https://kubernetes.default.svc

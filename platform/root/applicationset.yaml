@@ -1,14 +1,16 @@
 # Creates one Argo CD Application per folder: every platform/*/app.yaml on
-# every cluster, every platform/eks/*/app.yaml on EKS only, and every
-# platform/dns/*/app.yaml on EKS clusters with a domain only. Each
-# Application is named after its folder. This file is deployed by the
-# Application for platform/root, so the ApplicationSet manages itself.
+# every cluster, every platform/eks/*/app.yaml on EKS only, every
+# platform/dns/*/app.yaml on EKS clusters with a domain only, and every
+# platform/previews/*/app.yaml on EKS clusters with previews of pull
+# requests only. Each Application is named after its folder. This file is
+# deployed by the Application for platform/root, so the ApplicationSet
+# manages itself.
 #
 # Every Application gets its values from its own folder, plus, when its
 # app.yaml asks for them, the domain and a second values file for clusters
 # with a domain. What differs between clusters (repository, revision, EKS
-# or not, domain) isn't in Git: make platform writes it on Argo CD's
-# cluster Secret, and the clusters generators read it from there.
+# or not, domain, previews or not) isn't in Git: make platform writes it on
+# Argo CD's cluster Secret, and the clusters generators read it from there.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -68,6 +70,20 @@ spec:
               revision: '{{ .metadata.annotations.revision }}'
               files:
                 - path: platform/dns/*/app.yaml
+    # make platform sets this label only on EKS, and only with
+    # PREVIEWS=true.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  previews: "true"
+          - git:
+              repoURL: '{{ .metadata.annotations.repoURL }}'
+              revision: '{{ .metadata.annotations.revision }}'
+              files:
+                - path: platform/previews/*/app.yaml
   template:
     metadata:
       name: '{{ .path.basename }}'

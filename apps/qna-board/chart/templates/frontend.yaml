@@ -24,7 +24,7 @@ spec:
       initContainers:
         - name: startup-delay
           # The frontend's own image, already pulled for the container below.
-          image: {{ $.Values.imageRegistry }}/qna-board-frontend:{{ $.Chart.AppVersion }}
+          image: {{ $.Values.imageRegistry }}/qna-board-frontend:{{ include "qna-board.imageTag" $ }}
           command: ["sleep", {{ . | int | toString | quote }}]
           resources:
             requests:
@@ -36,7 +36,7 @@ spec:
       {{- end }}
       containers:
         - name: frontend
-          image: {{ .Values.imageRegistry }}/qna-board-frontend:{{ .Chart.AppVersion }}
+          image: {{ .Values.imageRegistry }}/qna-board-frontend:{{ include "qna-board.imageTag" . }}
           env:
             # nginx passes /api to this Service.
             - name: BACKEND_HOST

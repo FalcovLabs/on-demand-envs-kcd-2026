@@ -1,0 +1,124 @@
+# Builds the demo app's two images for a pull request with the label
+# preview, on each new commit, and pushes them to the GitHub Container
+# Registry of the repository's owner, tagged with the commit they were built
+# from. The ApplicationSet in platform/dev-envs/previews.yaml deploys the
+# pull request as the environment pr-<number>, with these images and the
+# chart from the branch the cluster deploys. make lint checks that both
+# name the same label.
+#
+# The images are built from the pull request's last commit, not from the
+# merge commit GitHub checks out by default, because the ApplicationSet
+# only knows the former. They are public, like the release images, so
+# nothing deletes them: public packages cost nothing on GitHub.
+#
+# A pull request from a fork gets a read-only token, which can't push
+# images, so it gets no preview.
+name: qna-board preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Unlike the default shell, fails a step when any command in a pipe fails.
+    shell: bash
+
+jobs:
+  images:
+    # A label other than preview changes nothing.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'preview') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'preview')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    # A new commit replaces the build of the previous one. Here rather than
+    # for the whole workflow, so that a run skipped above cancels nothing.
+    concurrency:
+      group: qna-board-preview-${{ github.event.pull_request.number }}-${{ matrix.component }}
+      cancel-in-progress: true
+    strategy:
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # Image names must be lowercase, and the owner's name may not be.
+      - name: Name the image
+        id: image
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/qna-board-$COMPONENT" >>"$GITHUB_OUTPUT"
+
+      # The runner is amd64. QEMU runs the arm64 image's build steps.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The tag is the pull request's last commit, in full, as the
+      # ApplicationSet's head_sha. Only the labels come from here; with
+      # DOCKER_METADATA_PR_HEAD_SHA, they name that commit too.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        env:
+          DOCKER_METADATA_PR_HEAD_SHA: "true"
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: type=raw,value=${{ github.event.pull_request.head.sha }}
+          flavor: latest=false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/qna-board/${{ matrix.component }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # Once both images are pushed, so that the preview isn't opened before
+  # its images exist. The domain isn't in the comment: it would be public.
+  comment:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post the comment, or update the one posted earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          comment=$RUNNER_TEMP/comment.md
+          cat >"$comment" <<EOF
+          <!-- qna-board-preview -->
+          **Preview:** the images of ${SHA:0:7} are pushed. Argo CD deploys this pull request as the environment \`pr-$PR\`, on \`https://pr-$PR.<domain>\`, within seconds if GitHub's webhook reaches it, within about 3 minutes otherwise. It starts on the first request, behind the waiting page, and stops when nobody uses it.
+
+          The images come from this pull request, the chart from the branch the cluster deploys. Removing the label \`preview\`, or closing the pull request, deletes the preview, database included.
+          EOF
+          # One comment per pull request, updated on every new commit, found
+          # by the marker on its first line.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- qna-board-preview -->"))) | .id' |
+            tail -n 1)
+          if [[ -n $id ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$comment" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$comment" >/dev/null
+          fi
