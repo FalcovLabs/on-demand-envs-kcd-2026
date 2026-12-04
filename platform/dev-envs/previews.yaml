@@ -99,12 +99,21 @@ spec:
           selfHeal: true
         # The Gateway, the Kyverno policies and make destroy find every
         # environment by the first label, previews included.
+        #
+        # Argo CD doesn't delete a namespace it created (CreateNamespace),
+        # unless the namespace carries its tracking annotation, which makes
+        # it one of the Application's resources. So the preview's namespace
+        # goes with the preview, rather than staying empty. The format is
+        # Argo CD's: <Application>:<group>/<kind>:<namespace>/<name>, with
+        # the Application's namespace for a cluster-scoped resource.
         managedNamespaceMetadata:
           labels:
             on-demand-dev-envs/environment: 'pr-{{ .number }}'
             on-demand-dev-envs/scale-to-zero: enabled
             on-demand-dev-envs/scaling-method: onDemand
             on-demand-dev-envs/pull-request: '{{ .number }}'
+          annotations:
+            argocd.argoproj.io/tracking-id: 'env-pr-{{ .number }}:/Namespace:env-pr-{{ .number }}/env-pr-{{ .number }}'
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
