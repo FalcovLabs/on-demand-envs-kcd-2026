@@ -2,10 +2,11 @@
 # when none of the environment's Deployments has a pod, "off" otherwise.
 # CloudNativePG then stops Postgres, keeping its volume, or starts it again.
 #
-# It runs whenever a Deployment in an environment changes, and KEDA changes
-# them all at once from the same signal. So Postgres starts together with
-# the frontend and backend, and stops when KEDA stops them, after the
-# ScaledObjects' cooldownPeriod: it needs no timer of its own.
+# It runs whenever a Deployment in an environment changes. KEDA changes
+# them all at once from the same requests, or only the backend for a job
+# (jobs in apps/<app>/scale-to-zero.yaml). So Postgres starts together with
+# the first Deployment that starts, and stops when KEDA has stopped them
+# all, after the ScaledObjects' cooldownPeriod: it needs no timer of its own.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:

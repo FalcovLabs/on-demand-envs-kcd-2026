@@ -23,6 +23,13 @@ port: 0
 # The Deployments that start and stop together.
 deployments: []
 
+# Pods that need some of the Deployments, but not the Service above, such as
+# a CronJob. Each entry: podSelector, a label selector for the pods, and
+# deployments, some of the names above. While a matching pod exists, Pending
+# or Running, those Deployments run, whatever the method says, and Postgres
+# with them. They stop cooldownPeriod after the last one ends.
+jobs: []
+
 # How many seconds a Deployment keeps running after the last request, or
 # after the end of the schedule. Set
 # for the talk, so the audience sees the environment stop. Real use: 600.

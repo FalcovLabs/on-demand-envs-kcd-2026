@@ -52,8 +52,9 @@ spec:
         request.object.?spec.?replicas.orValue(0) > 0 ||
         variables.deployments.exists(d, d.spec.?replicas.orValue(1) > 0)
     # The ScaledObjects' last use, as RFC 3339 times in UTC, which sort as
-    # strings. The frontend's and the backend's are the same, as they scale
-    # on the same trigger.
+    # strings. The latest one counts: a job (jobs in
+    # apps/<app>/scale-to-zero.yaml) keeps the backend running after the
+    # frontend stops.
     - name: scaledObjects
       expression: >-
         dyn(resource.List("keda.sh/v1alpha1", "scaledobjects", request.namespace).items)

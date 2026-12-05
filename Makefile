@@ -195,6 +195,8 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@# host from the ApplicationSet, the rest as in an apps/<app>/scale-to-zero.yaml.
 	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint}
 	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint},method=cron
+	@# A job, with the method the environments below don't use.
+	helm lint --quiet platform/dev-envs/scale-to-zero --set 'host=lint.localhost,service=lint,port=80,deployments={lint},method=cron,jobs[0].podSelector=lint,jobs[0].deployments={lint}'
 	@# The dev-envs chart with the other values of its two settings too.
 	helm lint --quiet platform/dev-envs --set scaleToZero.enabledByDefault=true,scaleToZero.defaultMethod=cron
 	@# Each environment says enabled, disabled or nothing, and onDemand, cron

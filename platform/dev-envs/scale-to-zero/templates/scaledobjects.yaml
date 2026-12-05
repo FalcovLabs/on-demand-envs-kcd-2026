@@ -4,6 +4,9 @@ stop together. On demand, the trigger is the requests the interceptor counts
 for the InterceptorRoute: the environment starts on the first one. With
 cron, it's the schedule in values.yaml, whether anyone uses the environment
 or not.
+
+A Deployment that a job needs also counts the job's pods: KEDA runs it while
+any of its triggers is active, so a job starts it without the others.
 */ -}}
 {{- if not (has .Values.method (list "onDemand" "cron")) }}
 {{- fail (printf "method must be onDemand or cron, got '%v'" .Values.method) }}
@@ -11,15 +14,28 @@ or not.
 {{- if not .Values.deployments }}
 {{- fail "deployments is set in apps/<app>/scale-to-zero.yaml" }}
 {{- end }}
-{{- range .Values.deployments }}
+{{- range .Values.jobs }}
+{{- if not .podSelector }}
+{{- fail "each entry of jobs in apps/<app>/scale-to-zero.yaml needs a podSelector" }}
+{{- end }}
+{{- if not .deployments }}
+{{- fail (printf "the job with podSelector '%s' in apps/<app>/scale-to-zero.yaml names no deployments" .podSelector) }}
+{{- end }}
+{{- range .deployments }}
+{{- if not (has . $.Values.deployments) }}
+{{- fail (printf "jobs in apps/<app>/scale-to-zero.yaml names '%s', which isn't in deployments" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $deployment := .Values.deployments }}
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
-  name: {{ . }}
+  name: {{ $deployment }}
 spec:
   scaleTargetRef:
-    name: {{ . }}
+    name: {{ $deployment }}
   minReplicaCount: 0
   maxReplicaCount: 1
   cooldownPeriod: {{ $.Values.cooldownPeriod }}
@@ -42,5 +58,17 @@ spec:
       metadata:
         scalerAddress: keda-add-ons-http-external-scaler.keda:9090
         interceptorRoute: {{ $.Values.service }}
+    {{- end }}
+    {{- range $.Values.jobs }}
+    {{- if has $deployment .deployments }}
+    # Counts the job's pods in this namespace. Finished pods, which a
+    # CronJob keeps, don't count. Pending ones do, so the Deployment starts
+    # while the job's pod still waits for a node, and can share that node.
+    - type: kubernetes-workload
+      metadata:
+        podSelector: {{ .podSelector | quote }}
+        # One pod: the Deployment runs one pod at most.
+        value: "1"
+    {{- end }}
     {{- end }}
 {{- end }}

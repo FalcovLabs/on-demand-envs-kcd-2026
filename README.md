@@ -46,8 +46,9 @@ apps/                 the apps a dev environment can run, one folder each, with 
   qna-board/          the demo app: a Q&A board for talks
     backend/          REST API in Go, which stores the questions in Postgres
     frontend/         one HTML page served by nginx, which passes /api to the backend
-    chart/            one environment of it: frontend, backend, Postgres and the route
-    scale-to-zero.yaml  which Service and Deployments scale to zero
+    chart/            one environment of it: frontend, backend, Postgres, the route and an
+                      analytics CronJob
+    scale-to-zero.yaml  which Service and Deployments scale to zero, and which jobs start them
 docs/                 how some parts work in more detail, such as the waiting page
 envs/                 one folder per dev environment: the app it runs, whether it scales
                       to zero, and its values
@@ -232,7 +233,9 @@ Running `make platform` without `PREVIEWS=true` deletes every preview. Each prev
 
 **On demand or on a schedule:** `scalingMethod` in the environment's `app.yaml` says what starts and stops an environment that scales to zero. `onDemand`: requests, as above. `cron`: a schedule, with KEDA's cron trigger (`cron` in `platform/dev-envs/scale-to-zero/values.yaml`: Monday to Friday, 8:00 to 18:00, Zurich time). Without the line, `scaleToZero.defaultMethod` in `platform/dev-envs/values.yaml` decides, and it says `onDemand`. With `cron`, the environment's only KEDA resources are its `ScaledObject`s: its route goes straight to the frontend, there is no waiting page, and a request outside the schedule gets an error from the Gateway and starts nothing. Postgres hibernates outside the schedule too. The environment runs through the whole schedule even when nobody uses it: `make idle NAME=demo` shows how long it has been running, and when it last got a request. [docs/scale_to_zero_rollout.md](docs/scale_to_zero_rollout.md) describes the switch from one to the other.
 
-**Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, which `platform/dev-envs/interceptor-route.yaml` sets, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. Without it, its environments must say `scaleToZero: disabled`; `make lint` checks it. Then `make env NAME=<env> APP=<app>`.
+**Jobs that need part of an environment:** the demo app's chart has a CronJob, `qna-board-analytics`, which counts the questions every night at 2:00 (`analytics` in `apps/qna-board/chart/values.yaml`). It calls the backend directly, not through the frontend, so the interceptor never sees it, and it usually finds the environment at zero. `jobs` in `apps/qna-board/scale-to-zero.yaml` gives the backend's `ScaledObject` a second trigger, KEDA's `kubernetes-workload`, which counts the job's pods. While one exists, Pending or Running, the backend runs, and Postgres with it, through the same Kyverno policy; the frontend stays at zero. This works with both scaling methods. The job knows nothing about KEDA: an init container retries the backend's `/api/ready` until it answers, which it does only once Postgres does. The backend stops `cooldownPeriod` after the job's pod ends; the finished pods the CronJob keeps don't count. KEDA checks the pod count every 15 seconds, so the backend can start up to that much after the job's pod. On EKS, the job's pod also waits for a node, and the backend shares it. A run that never ends would keep the backend and Postgres running, so Kubernetes stops it after `analytics.deadlineSeconds`. To run the job at once: `kubectl -n env-<name> create job --from=cronjob/qna-board-analytics <job name>`.
+
+**Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, which `platform/dev-envs/interceptor-route.yaml` sets, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. A job that calls some of its Deployments without going through the route goes under `jobs` in that file, as described above. Without it, its environments must say `scaleToZero: disabled`; `make lint` checks it. Then `make env NAME=<env> APP=<app>`.
 
 **Preview a pull request:** with previews set up (see "Previews of pull requests" above), add the label `preview` to a pull request from a branch of this repository. Once its images are pushed, a comment on the pull request says so, and the preview answers on `https://pr-<number>.<domain>`, behind the waiting page while it starts. While a preview runs, a new commit can reach it before its images are pushed: the new pod waits for them, and the old one keeps answering. Remove the label, or close the pull request, to delete the preview, namespace included: unlike a dev environment from `envs/`, it leaves nothing behind. Previews take the names `pr-<number>`, so `make env` and `make lint` refuse them in `envs/`.
 
@@ -263,7 +266,7 @@ Keep this order: if the folder still exists, the ApplicationSet creates the Appl
 | OpenTofu providers and modules | the `.tf` files in `infra/eks/` |
 | Base images of the demo app | the `Dockerfile`s in `apps/qna-board/` |
 | The demo app's images that environments run | `appVersion` in `apps/qna-board/chart/Chart.yaml` |
-| Postgres of the dev environments | `apps/qna-board/chart/values.yaml` |
+| Postgres of the dev environments, and the analytics job's image | `apps/qna-board/chart/values.yaml` |
 
 Argo CD can't read `versions.env`, so the cluster name and the AMI version are written again in `platform/eks/`. `make lint` checks that they still match.
 
