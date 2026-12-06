@@ -274,6 +274,14 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	@for f in $$(grep -rl '^kind: ApplicationSet' platform); do \
 	  grep -qE '^ +- /spec/syncPolicy/automated$$' "$$f" || \
 	  { echo "$$f: needs ignoreApplicationDifferences on /spec/syncPolicy/automated" >&2; exit 1; }; done
+	@# Without Argo CD's tracking annotation, deleting an environment's
+	@# Application leaves its namespace behind. It must name the Application,
+	@# which has the same name as its namespace.
+	@for f in platform/dev-envs/applicationset.yaml platform/dev-envs/previews.yaml; do \
+	  awk '/^ +name: \047env-/ && app == "" { app = $$0; sub(/^[^:]*: */, "", app) } \
+	    /^ +argocd\.argoproj\.io\/tracking-id:/ { id = $$0; sub(/^[^:]*: */, "", id) } \
+	    END { gsub(/\047/, "", app); gsub(/\047/, "", id); want = app ":/Namespace:" app "/" app; \
+	      if (app == "" || id != want) { print FILENAME ": the namespace needs the annotation argocd.argoproj.io/tracking-id: " want > "/dev/stderr"; exit 1 } }' "$$f" || exit 1; done
 	@# Each dev environment as Argo CD renders it (RENDERED_CHECKS above).
 	@set -o pipefail; default=$$(sed -nE 's/^  enabledByDefault: *(true|false)$$/\1/p' platform/dev-envs/values.yaml); \
 	method=$$(sed -nE 's/^  defaultMethod: *(onDemand|cron)$$/\1/p' platform/dev-envs/values.yaml); \

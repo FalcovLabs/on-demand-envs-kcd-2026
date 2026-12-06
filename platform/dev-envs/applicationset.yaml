@@ -84,9 +84,17 @@ spec:
           selfHeal: true
         # The Gateway only accepts routes from namespaces with this label,
         # and make destroy (infra/eks/teardown.sh) finds environments by it.
+        #
+        # Argo CD doesn't delete a namespace it created (CreateNamespace),
+        # unless the namespace carries its tracking annotation, which makes
+        # it one of the Application's resources. So deleting the Application
+        # with a cascading policy deletes the namespace too, rather than
+        # leaving it empty. The format is Argo CD's, as in previews.yaml.
         managedNamespaceMetadata:
           labels:
             on-demand-dev-envs/environment: '{{ .path.basename }}'
+          annotations:
+            argocd.argoproj.io/tracking-id: 'env-{{ .path.basename }}:/Namespace:env-{{ .path.basename }}/env-{{ .path.basename }}'
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
