@@ -1,0 +1,8 @@
+# The app this environment runs: the chart in apps/<app>/chart.
+app: qna-board
+# Scales to zero when nobody uses it: enabled or disabled. Without this
+# line, scaleToZero.enabledByDefault in platform/dev-envs/values.yaml
+# decides. docs/scale_to_zero_rollout.md explains both.
+# scaleToZero: enabled
+# What starts and stops it: onDemand (requests) or cron (a schedule).
+# scalingMethod: onDemand
