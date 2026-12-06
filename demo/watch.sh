@@ -193,8 +193,9 @@ while :; do
   IFS=$'\037' read -r _ wanted ready pods databases hibernated idle <<<"${out##*$'\n'}"
 
   if [[ -n $wanted_before ]]; then
-    # A job can start only the Deployments it needs (jobs in
-    # apps/<app>/scale-to-zero.yaml), and a visit then starts the others:
+    # A job or an entry point can start only the Deployments it needs
+    # (jobs and entryPoints in apps/<app>/scale-to-zero.yaml), and a visit
+    # then starts the others:
     # each is a start of its own.
     if ((wanted > wanted_before)); then
       phase=start began=$now summarized=""

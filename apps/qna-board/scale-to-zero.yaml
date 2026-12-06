@@ -9,6 +9,17 @@ deployments:
   - qna-board-frontend
   - qna-board-backend
 
+# The backend's API on its own host, <environment>-api.<domain>, for clients
+# outside the cluster, such as CI. Their requests start the backend, and
+# Postgres with it, but the frontend stays at zero. The chart's route answers
+# on that host too (route.extraHosts).
+entryPoints:
+  - name: api
+    service: qna-board-backend
+    port: 8080
+    deployments:
+      - qna-board-backend
+
 # The chart's analytics CronJob calls the backend directly, not through the
 # frontend. While one of its pods exists, the backend runs, and Postgres
 # with it, but the frontend stays at zero.

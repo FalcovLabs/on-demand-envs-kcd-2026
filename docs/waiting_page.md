@@ -288,10 +288,12 @@ This is an estimate of what the pods reserved, not an AWS bill:
 The interceptor treats every request the same, so `curl`, a CI job or an agent also get the waiting page, with status `503` and `Retry-After: 5`, instead of waiting for the app. Ask them to retry:
 
 ```
-curl --retry 30 https://<env>.<domain>/api/questions
+curl --fail --retry 30 https://<env>.<domain>/api/questions
 ```
 
-curl retries on a 503, and waits as long as `Retry-After` says.
+curl retries on a 503, and waits as long as `Retry-After` says. Without `--fail`, it also prints the body of each 503 it retries, here the waiting page, before the app's answer.
+
+A client that needs only the backend's API can call its entry point instead, `<env>-api.<domain>`, which starts the backend and Postgres but not the frontend (README, "Entry points that start part of an environment"). While the backend starts, that host answers with the same status and `Retry-After`, with `{"status":"starting"}` as the body instead of the page.
 
 ## Simulating a slower start
 

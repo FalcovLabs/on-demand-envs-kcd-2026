@@ -13,6 +13,19 @@ app.kubernetes.io/name: qna-board
 app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
 
+{{- /*
+The route's names: host, then host with -<name> after its first label for
+each of route.extraHosts. platform/dev-envs/scale-to-zero derives an entry
+point's host the same way, and make lint checks that both agree.
+*/ -}}
+{{- define "qna-board.hostnames" -}}
+{{- $host := required "host is set by the ApplicationSet in platform/dev-envs" .Values.host -}}
+- {{ $host | quote }}
+{{- range .Values.route.extraHosts }}
+- {{ regexReplaceAll "^([^.]+)" $host (printf "${1}-%s" .) | quote }}
+{{- end }}
+{{- end -}}
+
 {{- /* The tag of both images: imageTag, or else the chart's appVersion. */ -}}
 {{- define "qna-board.imageTag" -}}
 {{ .Values.imageTag | default .Chart.AppVersion }}

@@ -62,16 +62,41 @@ spec:
           name: environment-status
           key: status.json
   scalingMetric:
-    # Requests in progress per pod. Every Deployment runs one pod at most, so
-    # any request starts it, and the value only matters above one pod.
-    concurrency:
-      targetValue: 100
-    # Requests counted over requestRateWindow. The waiting page answers in
-    # about a millisecond, too fast to show in the requests in progress,
-    # which the scaler only samples twice a second. This count still sees it.
-    requestRate:
-      targetValue: 100
-      window: {{ .Values.requestRateWindow }}
-      # The API server's default, written out for Argo CD as above.
-      granularity: 1s
+    {{- include "scale-to-zero.scalingMetric" . | nindent 4 }}
+{{- range .Values.entryPoints }}
+---
+# An entry point: requests to its own host go straight to its Service, and
+# start only the Deployments it lists (scaledobjects.yaml). Named after the
+# Service, like the route above. Same sync wave, for the same reason.
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: {{ .service }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  target:
+    service: {{ .service }}
+    port: {{ .port }}
+  rules:
+    - hosts:
+        - {{ include "scale-to-zero.entryPointHost" (list $.Values.host .name) | quote }}
+  # Its clients are programs, not browsers: no waiting page, but an answer
+  # at once that says to try again, as the main host gives curl. Holding the
+  # request instead would fail once a cold start that needs a node and
+  # Postgres outlasts the interceptor's readinessTimeout.
+  coldStart:
+    overflow: Reject
+    placeholder:
+      response:
+        statusCode: 503
+        headers:
+          Content-Type: application/json
+          Cache-Control: no-store
+          Retry-After: "5"
+          X-Environment-Waking: "true"
+        body: '{"status":"starting"}'
+  scalingMetric:
+    {{- include "scale-to-zero.scalingMetric" $ | nindent 4 }}
+{{- end }}
 {{- end }}

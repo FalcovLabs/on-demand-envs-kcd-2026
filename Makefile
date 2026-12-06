@@ -97,13 +97,25 @@ KUSTOMIZE ?= kubectl kustomize
 # and with the hibernation annotation in the chart, self-heal would undo the
 # value the policy in platform/postgres-hibernation sets. A sync wave other
 # than the InterceptorRoute's would make a sync wait for a hibernated
-# Postgres, or for an app that can't start.
-RENDERED_CHECKS = '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
+# Postgres, or for an app that can't start. Through the interceptor, the
+# app's route and the InterceptorRoutes must name the same hosts: the
+# interceptor answers a host it has no InterceptorRoute for with a 404, and
+# an InterceptorRoute for a host the route doesn't name is never reached.
+# The two charts derive an entry point's host each on their own.
+RENDERED_CHECKS = '/^---/ { kind = ""; list = "" } /^kind: / { kind = $$2 } \
+  list != "" && !/^ +- / { list = "" } \
+  list == "route" { h = $$2; gsub(/"/, "", h); routed[h] = 1 } \
+  list == "interceptor" { h = $$2; gsub(/"/, "", h); intercepted[h] = 1; through = 1 } \
+  kind == "HTTPRoute" && /^  hostnames:/ { list = "route" } \
+  kind == "InterceptorRoute" && /^    - hosts:/ { list = "interceptor" } \
   kind == "Deployment" && /^  replicas:/ { print env ": a Deployment sets replicas" > "/dev/stderr"; bad = 1 } \
   kind == "Cluster" && /^  instances: *0 *$$/ { print env ": the CNPG Cluster has 0 instances" > "/dev/stderr"; bad = 1 } \
   /argocd\.argoproj\.io\/sync-wave:/ && !(kind == "InterceptorRoute" && /"-1"/) { print env ": a " kind " sets a sync wave" > "/dev/stderr"; bad = 1 } \
   kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
-  END { exit bad }'
+  END { if (through) { \
+      for (h in routed) if (!(h in intercepted)) { print env ": the route answers on " h ", which no InterceptorRoute names" > "/dev/stderr"; bad = 1 } \
+      for (h in intercepted) if (!(h in routed)) { print env ": an InterceptorRoute names " h ", which the route does not answer on" > "/dev/stderr"; bad = 1 } } \
+    exit bad }'
 
 .PHONY: help state plan up kubeconfig platform argocd-ui env idle watch demo-reset destroy local-up hooks lint eks-init
 
@@ -201,6 +213,8 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	helm lint --quiet platform/dev-envs/scale-to-zero --set host=lint.localhost,service=lint,port=80,deployments={lint},method=cron
 	@# A job, with the method the environments below don't use.
 	helm lint --quiet platform/dev-envs/scale-to-zero --set 'host=lint.localhost,service=lint,port=80,deployments={lint},method=cron,jobs[0].podSelector=lint,jobs[0].deployments={lint}'
+	@# An entry point, on the method that gives it an InterceptorRoute.
+	helm lint --quiet platform/dev-envs/scale-to-zero --set 'host=lint.localhost,service=lint,port=80,deployments={lint},entryPoints[0].name=api,entryPoints[0].service=lint-api,entryPoints[0].port=8080,entryPoints[0].deployments={lint}'
 	@# The dev-envs chart with the other values of its two settings too.
 	helm lint --quiet platform/dev-envs --set scaleToZero.enabledByDefault=true,scaleToZero.defaultMethod=cron
 	@# Each environment says enabled, disabled or nothing, and onDemand, cron

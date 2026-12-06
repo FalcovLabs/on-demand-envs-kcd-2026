@@ -14,7 +14,7 @@ spec:
       name: {{ .Values.gateway.name }}
       namespace: {{ .Values.gateway.namespace }}
   hostnames:
-    - {{ required "host is set by the ApplicationSet in platform/dev-envs" .Values.host | quote }}
+    {{- include "qna-board.hostnames" . | nindent 4 }}
   rules:
     # Every request goes to route.backend: the frontend, or the interceptor,
     # which passes it on to the frontend. nginx passes /api on to the

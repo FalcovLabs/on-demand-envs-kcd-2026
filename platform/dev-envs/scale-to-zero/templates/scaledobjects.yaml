@@ -5,8 +5,10 @@ for the InterceptorRoute: the environment starts on the first one. With
 cron, it's the schedule in values.yaml, whether anyone uses the environment
 or not.
 
-A Deployment that a job needs also counts the job's pods: KEDA runs it while
-any of its triggers is active, so a job starts it without the others.
+A Deployment that an entry point or a job needs also has a trigger for it:
+the requests to the entry point's own InterceptorRoute, or the job's pods.
+KEDA runs a Deployment while any of its triggers is active, so these start
+it without the others.
 */ -}}
 {{- if not (has .Values.method (list "onDemand" "cron")) }}
 {{- fail (printf "method must be onDemand or cron, got '%v'" .Values.method) }}
@@ -24,6 +26,25 @@ any of its triggers is active, so a job starts it without the others.
 {{- range .deployments }}
 {{- if not (has . $.Values.deployments) }}
 {{- fail (printf "jobs in apps/<app>/scale-to-zero.yaml names '%s', which isn't in deployments" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $routes := list .Values.service }}
+{{- range .Values.entryPoints }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .name)) }}
+{{- fail (printf "each entry of entryPoints in apps/<app>/scale-to-zero.yaml needs a name of lowercase letters, digits and dashes, got '%v'" .name) }}
+{{- end }}
+{{- if not (and .service .port .deployments) }}
+{{- fail (printf "the entry point '%s' in apps/<app>/scale-to-zero.yaml needs service, port and deployments" .name) }}
+{{- end }}
+{{- /* Each InterceptorRoute is named after its Service. */ -}}
+{{- if has .service $routes }}
+{{- fail (printf "the entry point '%s' in apps/<app>/scale-to-zero.yaml sends to '%s', which another route already does" .name .service) }}
+{{- end }}
+{{- $routes = append $routes .service }}
+{{- range .deployments }}
+{{- if not (has . $.Values.deployments) }}
+{{- fail (printf "entryPoints in apps/<app>/scale-to-zero.yaml names '%s', which isn't in deployments" .) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -58,6 +79,15 @@ spec:
       metadata:
         scalerAddress: keda-add-ons-http-external-scaler.keda:9090
         interceptorRoute: {{ $.Values.service }}
+    {{- range $.Values.entryPoints }}
+    {{- if has $deployment .deployments }}
+    # The requests to the entry point {{ .name }}.
+    - type: external-push
+      metadata:
+        scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+        interceptorRoute: {{ .service }}
+    {{- end }}
+    {{- end }}
     {{- end }}
     {{- range $.Values.jobs }}
     {{- if has $deployment .deployments }}

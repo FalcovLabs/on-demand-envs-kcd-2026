@@ -25,6 +25,14 @@ route:
     # Empty: the environment's own namespace.
     namespace: ""
     port: 80
+  # Other names the route answers on, each <environment>-<name>.<domain>:
+  # api gives demo-api.<domain>, for clients of the backend's API. Through
+  # the interceptor, each one is an entry point in
+  # apps/qna-board/scale-to-zero.yaml, which starts only the backend.
+  # Otherwise it reaches the frontend, which passes /api on, like the main
+  # host.
+  extraHosts:
+    - api
   # The request timeout. Empty: Envoy's default, 15s. Through the
   # interceptor, a request waits while the environment starts from zero, so
   # it needs longer than the interceptor's readinessTimeout.
