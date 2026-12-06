@@ -18,7 +18,7 @@ Demo repository for a talk at KCD Suisse Romande (10 December 2026): Kubernetes 
 
 One approval covers one command, not the rest of the session.
 
-- Anything that costs money or changes the EKS cluster: every `make` target except `help`, `lint`, `hooks`, `env`, `plan` and `local-*`; `tofu apply` and `tofu destroy`; `helm install`, `upgrade` and `uninstall`; `kubectl apply`, `delete`, `patch`, `annotate` and `scale`.
+- Anything that costs money or changes the EKS cluster: every `make` target except `help`, `lint`, `hooks`, `env`, `plan`, `watch` and `local-*`; `tofu apply` and `tofu destroy`; `helm install`, `upgrade` and `uninstall`; `kubectl apply`, `delete`, `patch`, `annotate` and `scale`.
 - Sending requests to a dev environment: a cold start can launch a Karpenter node.
 
 Read-only commands (`make plan`, `kubectl get`, `describe`, `logs`) are fine, and so is anything on a local kind cluster.

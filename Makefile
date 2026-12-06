@@ -105,7 +105,7 @@ RENDERED_CHECKS = '/^---/ { kind = "" } /^kind: / { kind = $$2 } \
   kind == "Cluster" && /cnpg\.io\/hibernation/ { print env ": the CNPG Cluster sets cnpg.io/hibernation" > "/dev/stderr"; bad = 1 } \
   END { exit bad }'
 
-.PHONY: help state plan up kubeconfig platform argocd-ui env idle demo-reset destroy local-up hooks lint eks-init
+.PHONY: help state plan up kubeconfig platform argocd-ui env idle watch demo-reset destroy local-up hooks lint eks-init
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -165,6 +165,10 @@ env: ## Add a dev environment to envs/: make env NAME=<env> [APP=<app>], then co
 # Read only.
 idle: ## Show how long a dev environment has run and when it last got a request: make idle NAME=<env>
 	platform/dev-envs/idle.sh "$(NAME)"
+
+# Read only.
+watch: ## Show a dev environment's starts and stops as they happen, with timings: make watch NAME=<env>
+	demo/watch.sh "$(NAME)"
 
 demo-reset: ## Scale every dev environment back to zero, ready for stage
 	$(not_implemented)
@@ -230,7 +234,7 @@ lint: ## Check formatting, validate the code, charts and scripts, and check the 
 	  done
 	@for dir in $(dir $(KUSTOMIZATIONS)); do \
 	  $(KUSTOMIZE) "$$dir" >/dev/null || { echo "$(KUSTOMIZE) $$dir failed" >&2; exit 1; }; done
-	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh .githooks/*); do bash -n "$$script" || exit 1; done
+	@for script in $(wildcard infra/eks/*.sh platform/*/*.sh demo/*.sh .githooks/*); do bash -n "$$script" || exit 1; done
 	@# Every version is exact, with no "latest" and no range: a version that
 	@# moves would change what a cluster runs without a commit.
 	@bad=$$(grep -HE '^chartVersion:' $(PLATFORM_APPS) | grep -vE ':chartVersion: v?[0-9]+\.[0-9]+\.[0-9]+$$'; \
