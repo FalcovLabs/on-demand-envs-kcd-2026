@@ -117,7 +117,7 @@ RENDERED_CHECKS = '/^---/ { kind = ""; list = "" } /^kind: / { kind = $$2 } \
       for (h in intercepted) if (!(h in routed)) { print env ": an InterceptorRoute names " h ", which the route does not answer on" > "/dev/stderr"; bad = 1 } } \
     exit bad }'
 
-.PHONY: help state plan up kubeconfig platform argocd-ui env idle watch demo-reset destroy local-up hooks lint eks-init
+.PHONY: help state plan up kubeconfig platform argocd-ui env idle watch call-api demo-reset destroy local-up hooks lint eks-init
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -181,6 +181,10 @@ idle: ## Show how long a dev environment has run and when it last got a request:
 # Read only.
 watch: ## Show a dev environment's starts and stops as they happen, with timings: make watch NAME=<env>
 	demo/watch.sh "$(NAME)"
+
+# Sends requests, so it can start the environment and a Karpenter node.
+call-api: ## Call a dev environment's API as a client outside the cluster would, until it answers: make call-api NAME=<env>
+	@DOMAIN='$(DOMAIN)' demo/call-api.sh "$(NAME)"
 
 demo-reset: ## Scale every dev environment back to zero, ready for stage
 	$(not_implemented)
