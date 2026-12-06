@@ -12,4 +12,4 @@ scaleToZero:
   # app.yaml doesn't say, with scalingMethod: onDemand or scalingMethod: cron.
   #   onDemand: requests, through the KEDA HTTP add-on.
   #   cron:     the schedule in scale-to-zero/values.yaml.
-  defaultMethod: onDemand
+  defaultMethod: cron
