@@ -71,27 +71,6 @@ backend:
       cpu: 200m
       memory: 128Mi
 
-analytics:
-  # When the analytics CronJob runs, in the time zone below. It finds the
-  # environment at zero more often than not: apps/qna-board/scale-to-zero.yaml
-  # starts the backend and Postgres for it, without the frontend. Empty: no
-  # CronJob. kubectl create job --from=cronjob/qna-board-analytics runs it
-  # at once.
-  schedule: "0 2 * * *"
-  timeZone: Europe/Zurich
-  # How many seconds a run may take, its wait for the backend included.
-  # A cold start that needs a new node takes 60-90s.
-  deadlineSeconds: 600
-  # A shell and wget, all the job uses.
-  image: busybox:1.38.0
-  resources:
-    requests:
-      cpu: 10m
-      memory: 16Mi
-    limits:
-      cpu: 50m
-      memory: 32Mi
-
 database:
   # The smallest of CloudNativePG's image variants, so a new node pulls it
   # faster during a cold start. Same major version as the default of the

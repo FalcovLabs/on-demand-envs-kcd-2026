@@ -65,8 +65,8 @@ header() {
 # The start of the body, on one line.
 body() { tr -d '\r' <"$work/body" | tr '\n' ' ' | cut -c 1-120; }
 
-# What the app answered: for the questions, how many, and how many are
-# answered, as the analytics CronJob counts them.
+# What the app answered: for the questions, how many there are, and how
+# many are answered.
 answer() {
   if [[ $path == /api/questions ]]; then
     echo "$(grep -o '"id":' "$work/body" | wc -l | tr -d ' ') questions," \

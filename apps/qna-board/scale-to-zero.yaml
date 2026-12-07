@@ -19,11 +19,3 @@ entryPoints:
     port: 8080
     deployments:
       - qna-board-backend
-
-# The chart's analytics CronJob calls the backend directly, not through the
-# frontend. While one of its pods exists, the backend runs, and Postgres
-# with it, but the frontend stays at zero.
-jobs:
-  - podSelector: app.kubernetes.io/name=qna-board,app.kubernetes.io/component=analytics
-    deployments:
-      - qna-board-backend
