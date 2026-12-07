@@ -5,4 +5,4 @@ app: qna-board
 # decides. docs/scale_to_zero_rollout.md explains both.
 # scaleToZero: enabled
 # What starts and stops it: onDemand (requests) or cron (a schedule).
-scalingMethod: onDemand
+# scalingMethod: onDemand
