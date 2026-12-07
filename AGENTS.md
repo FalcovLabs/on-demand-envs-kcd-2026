@@ -12,7 +12,7 @@ Demo repository for a talk at KCD Suisse Romande (10 December 2026): Kubernetes 
 - `make hooks` turns on this clone's pre-commit hook, which looks for AWS account IDs and your `DOMAIN` in what is about to be committed.
 - `platform/root/diff.sh <base checkout> <checkout> <empty output dir>` renders what Argo CD would deploy, compared with another checkout, without a cluster. Pull requests get the same diff as a comment. It renders the way the ApplicationSets do, so change it together with them.
 - `make env NAME=<env> [APP=<app>]` only writes `envs/<env>/`. Nothing reaches a cluster until it's pushed.
-- `make demo-reset` and `make local-up` aren't implemented yet and stop with an error. `make destroy` hasn't been tested end to end.
+- `make local-up` isn't implemented yet and stops with an error. `make destroy` hasn't been tested end to end.
 
 ## Ask first, every time
 

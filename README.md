@@ -51,7 +51,8 @@ apps/                 the apps a dev environment can run, one folder each, with 
     scale-to-zero.yaml  which Service and Deployments scale to zero, and which entry points
                       and jobs start only some of them
 demo/                 scripts for the stage: watch.sh (make watch), an environment's starts and
-                      stops, timed; call-api.sh (make call-api), a call to its API from outside
+                      stops, timed; call-api.sh (make call-api), a call to its API from outside;
+                      reset.sh (make demo-reset), the demo's starting state again
 docs/                 how some parts work in more detail, such as the waiting page
 envs/                 one folder per dev environment: the app it runs, whether it scales
                       to zero, and its values
@@ -242,6 +243,8 @@ Running `make platform` without `PREVIEWS=true` deletes every preview. Each prev
 
 **Watch an environment start and stop:** `make watch NAME=<env>` (`demo/watch.sh`) prints the environment's state, then a line for each change, with the time since the start or the stop began: KEDA's triggers, the Deployments' replica counts, Postgres's hibernation, the pods, and Karpenter's NodeClaims and nodes. A start ends with how long the environment took to be ready, or which Deployments stayed at zero when a job started only some of them. A stop ends once the pods are gone and Postgres has hibernated. It only reads the cluster and sends no request, so it never starts the environment itself: open the environment in a browser to see a cold start. It reads the cluster about every second, so each time is right to about a second. The nodes are all of Karpenter's, whichever environment runs on them.
 
+**Reset the demo between rehearsals:** `make demo-reset` (`demo/reset.sh`) puts back the state the talk starts from. It removes the label `preview` from every open pull request, so their previews are deleted, and opens a pull request on the branch the cluster deploys (`GIT_REVISION`) that sets `demo` to `scalingMethod: cron`, comments out `develop`'s `scalingMethod`, and sets `scaleToZero.defaultMethod: cron`. It doesn't merge that pull request, and it doesn't touch the cluster: once you merge it, Argo CD applies it, and the schedule starts both environments during its hours. It works in a temporary worktree, so your checkout stays as it is. It needs the GitHub CLI, logged in with the right to push and to edit pull requests. The pull requests merged on stage are yours to prepare.
+
 **Add an app:** create `apps/<app>/chart/`, a Helm chart that takes two values from the ApplicationSet: `environment`, the environment's name, and `host`, the name it answers on. It must route that host through the Gateway in `platform/gateway` itself, as `apps/qna-board/chart/templates/httproute.yaml` does. For its environments to scale to zero, the chart also takes `route.backend` (`name`, `namespace`, `port`) and `route.timeout` for that route, which `platform/dev-envs/interceptor-route.yaml` sets, and the app has an `apps/<app>/scale-to-zero.yaml` like qna-board's. A job that calls some of its Deployments without going through the route goes under `jobs` in that file, and a host that starts only some of them under `entryPoints`, as described above. Without it, its environments must say `scaleToZero: disabled`; `make lint` checks it. Then `make env NAME=<env> APP=<app>`.
 
 **Preview a pull request:** with previews set up (see "Previews of pull requests" above), add the label `preview` to a pull request from a branch of this repository. Once its images are pushed, a comment on the pull request says so, and the preview answers on `https://pr-<number>.<domain>`, behind the waiting page while it starts. While a preview runs, a new commit can reach it before its images are pushed: the new pod waits for them, and the old one keeps answering. Remove the label, or close the pull request, to delete the preview, namespace included: unlike a dev environment from `envs/`, it needs no deletion by hand in Argo CD. Previews take the names `pr-<number>`, so `make env` and `make lint` refuse them in `envs/`.
@@ -306,7 +309,6 @@ The scaling timings are set for the talk, so the audience sees an environment st
 ## To do
 
 - **More on the waiting page.** It doesn't yet say which step of the start is under way (node, database, backend, frontend), or what stopping has really saved over a month. Content on energy is to come too.
-- **`make demo-reset`**, to scale every dev environment back to zero before a demo.
 - **`make local-up`**, to run the platform on a kind cluster, without AWS.
 - **Control who may opt out.** In opt-out mode, staying on all the time should need someone's approval: a Kyverno policy on the namespace label `on-demand-dev-envs/scale-to-zero=disabled`, or a review rule on `scaleToZero: disabled` in `envs/`.
 - **Tests not run yet:** `make destroy` end to end, and removing a component or a dev environment.

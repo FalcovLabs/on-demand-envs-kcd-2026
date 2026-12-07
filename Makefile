@@ -186,8 +186,10 @@ watch: ## Show a dev environment's starts and stops as they happen, with timings
 call-api: ## Call a dev environment's API as a client outside the cluster would, until it answers: make call-api NAME=<env>
 	@DOMAIN='$(DOMAIN)' demo/call-api.sh "$(NAME)"
 
-demo-reset: ## Scale every dev environment back to zero, ready for stage
-	$(not_implemented)
+# Changes GitHub, not the cluster: it removes the previews label from open
+# pull requests, and opens a pull request that you merge.
+demo-reset: ## Put the demo back in its starting state, between rehearsals: deletes previews, opens a pull request to merge
+	@GIT_REPO_URL='$(GIT_REPO_URL)' GIT_REVISION='$(GIT_REVISION)' demo/reset.sh
 
 # Kubernetes created load balancers, volumes and Karpenter instances that
 # aren't in the OpenTofu state. teardown.sh deletes them first; otherwise
