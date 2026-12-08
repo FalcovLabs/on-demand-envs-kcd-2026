@@ -6,4 +6,4 @@ app: qna-board
 scaleToZero: enabled
 # What starts and stops it: onDemand (requests) or cron (a schedule). On
 # stage, the demo starts with cron and switches to onDemand.
-scalingMethod: onDemand
+scalingMethod: cron
